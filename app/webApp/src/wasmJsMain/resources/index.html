@@ -22,11 +22,78 @@
             overflow: hidden;
             background: #0a0917;
         }
+        #app, #boot-splash {
+            position: fixed;
+            inset: 0;
+        }
+        #boot-splash {
+            display: grid;
+            place-items: center;
+            z-index: 1;
+            background: radial-gradient(ellipse at 75% 15%, #34216d, transparent 47%),
+                radial-gradient(ellipse at 15% 90%, #1f3674, transparent 55%), #0b102b;
+            color: #fff;
+            font: 700 clamp(1.35rem, 3vw, 2rem) system-ui, sans-serif;
+            text-align: center;
+        }
+        #boot-splash img {
+            display: block;
+            margin: 0 auto .8rem;
+            border-radius: 22%;
+        }
+        .boot-line {
+            width: 7rem;
+            height: 4px;
+            margin: 1.1rem auto 0;
+            border-radius: 10px;
+            overflow: hidden;
+            background: #ffffff3b;
+        }
+        .boot-line::after {
+            content: '';
+            display: block;
+            width: 45%;
+            height: 100%;
+            border-radius: inherit;
+            background: #ffd35c;
+            animation: boot-progress 1.1s alternate ease-in-out infinite;
+        }
+        #boot-retry {
+            margin-top: 1.25rem;
+            border: 1px solid #838cbb;
+            border-radius: 999px;
+            padding: .5rem 1rem;
+            background: #19234f;
+            color: #fff;
+            font: 600 .95rem system-ui, sans-serif;
+            cursor: pointer;
+        }
+        @keyframes boot-progress { from { transform: translateX(0); } to { transform: translateX(122%); } }
+        @media (prefers-reduced-motion: reduce) { .boot-line::after { animation: none; } }
     </style>
-    <script src="autospace-web.js"></script>
+    <script defer src="autospace-web.js"></script>
 </head>
 <body>
+    <div id="app"></div>
+    <section id="boot-splash" role="status" aria-busy="true">
+        <div>
+            <img src="icon-192.png" width="72" height="72" alt="">
+            AutoSpace
+            <div class="boot-line" aria-hidden="true"></div>
+            <button type="button" id="boot-retry" hidden>Reload</button>
+        </div>
+    </section>
     <script>
+        const reloadLabels = {ru: 'Перезагрузить', es: 'Recargar', en: 'Reload', de: 'Neu laden', uk: 'Перезавантажити'};
+        let bootLanguage = navigator.language.split('-')[0];
+        try { bootLanguage = localStorage.getItem('autospace_language') || bootLanguage; } catch (_) {}
+        const bootRetry = document.getElementById('boot-retry');
+        bootRetry.textContent = reloadLabels[bootLanguage] || reloadLabels.en;
+        bootRetry.addEventListener('click', () => location.reload());
+        setTimeout(() => {
+            if (bootRetry.isConnected) bootRetry.hidden = false;
+        }, 15000);
+
         // регистрация service worker: без него браузер не предлагает установить приложение
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', function () {

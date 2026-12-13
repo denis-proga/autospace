@@ -21,8 +21,15 @@ object UserRepository {
 
     /** Выдать или продлить платный доступ. Если подписка ещё действует, дни добавляются к её концу. */
     /** Выбранный аватар пользователя; пустая строка — кружок с буквой имени. */
-    fun avatarOf(userId: Int): String = transaction {
-        Users.selectAll().where { Users.id eq userId }.singleOrNull()?.get(Users.avatar).orEmpty()
+    fun avatarOf(userId: Int): String = profileAppearance(userId).first
+
+    internal fun profileAppearance(userId: Int): Pair<String, String> = transaction {
+        val row = Users.select(Users.avatar, Users.firstName, Users.lastName)
+            .where { Users.id eq userId }.singleOrNull() ?: return@transaction "" to ""
+        val initials = listOf(row[Users.firstName], row[Users.lastName])
+            .mapNotNull { it.firstOrNull(Char::isLetterOrDigit) }
+            .joinToString("").uppercase()
+        row[Users.avatar].orEmpty() to initials
     }
 
     /**

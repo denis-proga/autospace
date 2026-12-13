@@ -158,7 +158,8 @@ data class LicenseInfoDto(
     val expiresAt: Long? = null,
     val demoLimit: Int,
     val demoTests: List<Int> = emptyList(),
-    val daysLeft: Int? = null
+    val daysLeft: Int? = null,
+    val initials: String = ""
 )
 
 @Serializable
@@ -450,10 +451,17 @@ object ApiClient {
     }
 
     suspend fun checkSession(token: String): LoginResponseDto {
-        return client.post("$BASE_URL/session") {
+        val response = client.post("$BASE_URL/session") {
             contentType(ContentType.Application.Json)
             setBody(SessionRequestDto(token))
-        }.body()
+        }
+        check(response.status == HttpStatusCode.OK)
+        return response.body()
+    }
+
+    internal suspend fun checkServerAvailable(): Boolean {
+        val response = client.get(BASE_URL)
+        return response.status == HttpStatusCode.OK && response.body<String>().trim() == "Hello, Ktor!"
     }
 
     suspend fun sendSupportRequest(request: SupportRequestDto): AuthResponseDto {

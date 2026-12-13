@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -53,6 +54,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -60,7 +62,7 @@ import androidx.compose.ui.unit.sp
 import io.ktor.util.date.GMTDate
 
 /** Версия приложения: видна в профиле, чтобы по жалобе понимать, какая у человека сборка. */
-const val APP_VERSION = "3.0.1"
+const val APP_VERSION = "3.0.2"
 
 private fun profTwo(n: Int): String = n.toString().padStart(2, '0')
 
@@ -107,6 +109,7 @@ fun ProfileScreen(
     var photoError by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val avatarId = license?.avatar.orEmpty()
+    val initials = license?.initials.orEmpty().ifBlank { name.trim().take(1).uppercase() }
     val photoStrings = profilePhotoStrings(language)
 
     fun saveProfile(newName: String?, newAvatar: String?) {
@@ -191,7 +194,7 @@ fun ProfileScreen(
                 Spacer(Modifier.height(if (wide) 20.dp else 14.dp))
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    UserAvatar(username = name, avatarId = avatarId, size = if (wide) 64.dp else 52.dp)
+                    UserAvatar(username = name, avatarId = avatarId, size = if (wide) 64.dp else 52.dp, fallbackInitials = initials)
                     Column(modifier = Modifier.padding(start = 14.dp)) {
                         Text(
                             text = name.replaceFirstChar { it.uppercase() },
@@ -310,18 +313,17 @@ fun ProfileScreen(
                             )
                         }
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = openPhotoPicker, enabled = !saving && license != null) {
-                            Text(photoStrings.upload)
-                        }
-                        if (profilePhotoId.matches(avatarId)) {
-                            TextButton(onClick = { saveProfile(null, "") }, enabled = !saving) {
-                                Text(photoStrings.remove)
-                            }
-                        }
-                    }
-                    Text(photoStrings.hint, color = Dash.Text2, fontSize = 12.sp)
-                    photoError?.let { Text(it, color = Dash.Red, fontSize = 13.sp) }
+                    Spacer(Modifier.height(16.dp))
+                    ProfilePhotoControl(
+                        username = name,
+                        photoId = avatarId.takeIf(profilePhotoId::matches),
+                        initials = initials,
+                        strings = photoStrings,
+                        enabled = !saving && license != null,
+                        error = photoError,
+                        onPick = openPhotoPicker,
+                        onRemove = { saveProfile(null, "") }
+                    )
                 }
 
                 Spacer(Modifier.height(if (wide) 16.dp else 12.dp))
@@ -353,6 +355,72 @@ fun ProfileScreen(
                 )
                 Spacer(Modifier.height(24.dp))
             }
+        }
+    }
+}
+
+@Composable
+internal fun PhotoInitialsCircle(initials: String, size: Dp, ring: Color) {
+    Box(
+        modifier = Modifier.size(size)
+            .clip(CircleShape)
+            .background(Brush.linearGradient(listOf(Color(0xFF344EB4), Color(0xFF262054))))
+            .border(1.dp, ring, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(initials, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
+    }
+}
+
+@Composable
+private fun ProfilePhotoControl(
+    username: String,
+    photoId: String?,
+    initials: String,
+    strings: ProfilePhotoStrings,
+    enabled: Boolean,
+    error: String?,
+    onPick: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val label = if (photoId == null) strings.upload else strings.replace
+    val ring = if (photoId == null) Color(0xFF8495DF) else Brand.Yellow
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(end = 4.dp, bottom = 4.dp)
+                .size(60.dp)
+                .clickable(enabled = enabled, onClickLabel = label, role = Role.Button, onClick = onPick)
+        ) {
+            UserAvatar(username, photoId.orEmpty(), 60.dp, ring, fallbackInitials = initials.ifBlank { strings.photo })
+            Box(
+                modifier = Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp)
+                    .size(22.dp).clip(CircleShape).background(Brand.Yellow),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("+", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF101637))
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                color = if (enabled) Color.White else Dash.Text2,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onPick)
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(strings.hint, color = Dash.Text2, fontSize = 12.sp)
+            if (photoId != null) {
+                TextButton(onClick = onRemove, enabled = enabled) {
+                    Text(strings.remove, color = if (enabled) Color(0xFFF9B2B7) else Dash.Text2)
+                }
+            }
+            error?.let { Text(it, color = Dash.Red, fontSize = 13.sp) }
         }
     }
 }

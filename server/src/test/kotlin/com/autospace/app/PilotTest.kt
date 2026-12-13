@@ -135,6 +135,24 @@ class PilotTest {
     }
 
     @Test
+    fun incompleteCheckoutDocumentsAreNotPublished() = testApplication {
+        val settings = mapOf(
+            "PAYMENT_TERMS_TEXT" to "Example terms <with brackets>.",
+            "PAYMENT_PRIVACY_TEXT" to "Responsable: [[NOMBRE]]",
+            "PUBLIC_API_URL" to "https://example.test/"
+        )
+        val setting: (String) -> String = { settings[it].orEmpty() }
+        application { routing { checkoutDocumentRoutes(setting) } }
+
+        assertEquals("https://example.test/legal/terms", checkoutDocumentUrl(CheckoutDocument.Terms, setting))
+        assertEquals(null, checkoutDocumentUrl(CheckoutDocument.Privacy, setting))
+        assertEquals(HttpStatusCode.NotFound, client.get("/legal/privacy").status)
+        val terms = client.get("/legal/terms")
+        assertEquals(HttpStatusCode.OK, terms.status)
+        assertTrue("Example terms &lt;with brackets&gt;." in terms.bodyAsText())
+    }
+
+    @Test
     fun profilePhotoCanBeReplacedAndRemovedWithoutLosingDefaultAvatars() {
         val db = database()
         val token = "photo-test-secret"

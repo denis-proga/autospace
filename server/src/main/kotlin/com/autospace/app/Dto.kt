@@ -158,7 +158,8 @@ data class LicenseInfo(
     val expiresAt: Long? = null,
     val demoLimit: Int,
     val demoTests: List<Int> = emptyList(),
-    val daysLeft: Int? = null
+    val daysLeft: Int? = null,
+    val initials: String = ""
 )
 
 @Serializable

@@ -86,6 +86,7 @@ private fun payPerDay(priceEur: Int, days: Int): String {
 fun PaywallScreen(
     reason: String,
     onAccessGranted: () -> Unit,
+    onOpenSupport: () -> Unit,
     onSessionExpired: () -> Unit
 ) {
     val strings = LocalStrings.current
@@ -235,6 +236,7 @@ fun PaywallScreen(
 
                     else -> PlansBlock(
                         offer = offer ?: return@Column,
+                        onOpenSupport = onOpenSupport,
                         selectedDays = selectedDays,
                         agreed = agreed,
                         isCreating = isCreating,
@@ -280,6 +282,7 @@ fun PaywallScreen(
 @Composable
 private fun PlansBlock(
     offer: PlansResponseDto,
+    onOpenSupport: () -> Unit,
     selectedDays: Int?,
     agreed: Boolean,
     isCreating: Boolean,
@@ -353,7 +356,10 @@ private fun PlansBlock(
     Spacer(Modifier.height(16.dp))
 
     if (!offer.checkoutEnabled) {
-        Text(ps.checkoutUnavailable, color = Dash.Text2)
+        DashPanel(padding = if (wide) 18.dp else 14.dp) {
+            Text(ps.checkoutUnavailable, color = Color.White, fontWeight = FontWeight.SemiBold)
+            TextButton(onClick = onOpenSupport) { Text(LocalStrings.current.commonSupport, color = Brand.Yellow) }
+        }
         return
     }
 

@@ -118,6 +118,7 @@ object LicenseService {
     }
 
     fun licenseInfo(user: AuthUser): LicenseInfo {
+        val (avatar, initials) = UserRepository.profileAppearance(user.id)
         val expiry = user.expiresAt
         val daysLeft: Int? = if (user.status == "ACTIVE" && expiry != null) {
             val ms = expiry - System.currentTimeMillis()
@@ -127,12 +128,13 @@ object LicenseService {
         return LicenseInfo(
             status = user.status,
             email = user.email,
-            avatar = UserRepository.avatarOf(user.id),
+            avatar = avatar,
             giftAccess = AwayMode.giftAccess(user.id),
             expiresAt = user.expiresAt,
             demoLimit = DEMO_TEST_LIMIT,
             demoTests = demoTests(user.emailKey),
-            daysLeft = daysLeft
+            daysLeft = daysLeft,
+            initials = initials
         )
     }
 

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
 private fun languageFromCode(code: String?): Language? {
     return Language.entries.find { it.code == code }
@@ -58,7 +58,9 @@ fun App(nativeRelease: NativeRelease? = null) {
         if (nativeRelease != null) ReleaseNotice(nativeRelease, selectedLanguage)
         var loggedInUsername by remember { mutableStateOf<String?>(null) }
         var sessionToken by remember { mutableStateOf<String?>(null) }
-        var isCheckingSession by remember { mutableStateOf(true) }
+        var startupStatus by remember { mutableStateOf(StartupStatus.Connecting) }
+        var startupRetry by remember { mutableStateOf(0) }
+        var keepStartupQuiz by remember { mutableStateOf(false) }
         var licenseStatus by remember { mutableStateOf<String?>(null) }
         var errorMessage by remember { mutableStateOf<String?>(null) }
         var isChecking by remember { mutableStateOf(false) }
@@ -83,26 +85,43 @@ fun App(nativeRelease: NativeRelease? = null) {
 
         val scope = rememberCoroutineScope()
 
-        LaunchedEffect(Unit) {
+        LaunchedEffect(startupRetry) {
             val storedToken = loadToken()
-            if (storedToken != null) {
+            var failures = 0
+            startupStatus = StartupStatus.Connecting
+            while (true) {
                 try {
-                    val response = ApiClient.checkSession(storedToken)
-                    if (response.success) {
-                        ApiClient.authToken = storedToken
-                        sessionToken = storedToken
-                        loggedInUsername = response.username
-                        licenseStatus = response.licenseStatus
-                        stack.clear()
-                        stack.add(screenForStatus(response.licenseStatus))
-                    } else {
-                        saveToken(null)
+                    val connected = withTimeoutOrNull(15_000) {
+                        if (storedToken == null) {
+                            ApiClient.checkServerAvailable()
+                        } else {
+                            val response = ApiClient.checkSession(storedToken)
+                            if (response.success) {
+                                ApiClient.authToken = storedToken
+                                sessionToken = storedToken
+                                loggedInUsername = response.username
+                                licenseStatus = response.licenseStatus
+                                stack.clear()
+                                stack.add(screenForStatus(response.licenseStatus))
+                            } else {
+                                saveToken(null)
+                            }
+                            true
+                        }
                     }
-                } catch (e: Exception) {
-                    // тихо игнорируем — просто останемся на экране выбора языка/входа
+                    if (connected == true) {
+                        startupStatus = StartupStatus.Ready
+                        break
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // A cold start or network failure should not clear a saved token.
                 }
+                failures++
+                if (failures >= 2) startupStatus = StartupStatus.Unavailable
+                delay(2_000L * failures.coerceAtMost(5))
             }
-            isCheckingSession = false
         }
 
         LaunchedEffect(resendCooldownSeconds) {
@@ -189,10 +208,14 @@ fun App(nativeRelease: NativeRelease? = null) {
                 LocalStrings provides stringsFor(selectedLanguage)
             ) {
                 AppBackground {
-                    if (isCheckingSession) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
+                    if (startupStatus != StartupStatus.Ready || keepStartupQuiz) {
+                        StartupScreen(
+                            language = selectedLanguage,
+                            status = startupStatus,
+                            onQuizStarted = { keepStartupQuiz = true },
+                            onRetry = { startupRetry++ },
+                            onContinue = { keepStartupQuiz = false }
+                        )
                     } else {
                         val strings = LocalStrings.current
                         val colors = LocalAppColors.current
@@ -591,6 +614,7 @@ fun App(nativeRelease: NativeRelease? = null) {
                                         PaywallScreen(
                                             reason = screen.reason,
                                             onAccessGranted = { navigateBack() },
+                                            onOpenSupport = { navigateTo(Screen.SupportCenter) },
                                             onSessionExpired = { resetToStart() }
                                         )
                                     }

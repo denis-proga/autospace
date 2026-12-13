@@ -208,6 +208,7 @@ fun Application.module() {
     routing {
         testEditorRoutes()
         avatarRoutes()
+        checkoutDocumentRoutes()
         get("/") {
             call.respondText("Hello, Ktor!")
         }
@@ -1046,8 +1047,8 @@ fun Application.module() {
             call.requireUser() ?: return@get
             val instructions = readSetting("PAYMENT_INSTRUCTIONS").replace("\\n", "\n")
             val away = AwayMode.state()
-            val termsUrl = httpsUrl(readSetting("PAYMENT_TERMS_URL"))
-            val privacyUrl = httpsUrl(readSetting("PAYMENT_PRIVACY_URL"))
+            val termsUrl = checkoutDocumentUrl(CheckoutDocument.Terms)
+            val privacyUrl = checkoutDocumentUrl(CheckoutDocument.Privacy)
             val details = paymentDetails()
             call.respond(
                 PlansResponse(
@@ -1092,7 +1093,7 @@ fun Application.module() {
             val user = call.requireUser() ?: return@post
             val request = call.receive<PaymentClaimRequest>()
             val details = paymentDetails()
-            if (!checkoutEnabled(details, httpsUrl(readSetting("PAYMENT_TERMS_URL")), httpsUrl(readSetting("PAYMENT_PRIVACY_URL")))) {
+            if (!checkoutEnabled(details, checkoutDocumentUrl(CheckoutDocument.Terms), checkoutDocumentUrl(CheckoutDocument.Privacy))) {
                 call.respond(PaymentOrderResponse(success = false, code = "PAYMENT_DISABLED"))
                 return@post
             }

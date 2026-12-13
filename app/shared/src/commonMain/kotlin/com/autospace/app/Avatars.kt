@@ -62,7 +62,8 @@ internal fun UserAvatar(
     username: String,
     avatarId: String,
     size: Dp = 40.dp,
-    ring: Color = Color.White.copy(alpha = 0.35f)
+    ring: Color = Color.White.copy(alpha = 0.35f),
+    fallbackInitials: String? = null
 ) {
     val resource = Avatars.resourceFor(avatarId)
     var uploaded by remember(avatarId) { mutableStateOf<ImageBitmap?>(null) }
@@ -79,7 +80,8 @@ internal fun UserAvatar(
     }
     val photo = uploaded
     if (resource == null && photo == null) {
-        AvatarCircle(initial = username, size = size, ring = ring)
+        if (fallbackInitials == null) AvatarCircle(initial = username, size = size, ring = ring)
+        else PhotoInitialsCircle(fallbackInitials, size, ring)
         return
     }
     Box(
