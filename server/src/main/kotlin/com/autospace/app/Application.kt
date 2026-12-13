@@ -79,9 +79,9 @@ internal suspend fun ApplicationCall.requireUser(allowBlocked: Boolean = false):
 
 /** Реквизиты для перевода: задаются переменными окружения на Render, в коде их нет. */
 private fun paymentDetails(): PaymentDetailsDto = PaymentDetailsDto(
-    bizumPhone = readSetting("PAYMENT_BIZUM_PHONE"),
-    cardNumber = "",
-    holderName = readSetting("PAYMENT_HOLDER_NAME")
+    bizumPhone = readSetting("PAYMENT_BIZUM_PHONE").trim(),
+    cardNumber = readSetting("PAYMENT_CARD_NUMBER").trim(),
+    holderName = readSetting("PAYMENT_HOLDER_NAME").trim()
 )
 
 internal fun httpsUrl(value: String): String? {
@@ -90,10 +90,12 @@ internal fun httpsUrl(value: String): String? {
     return url.takeIf { uri.scheme == "https" && uri.host != null && uri.userInfo == null }
 }
 
+internal fun checkoutAvailable(enabled: Boolean, details: PaymentDetailsDto, termsUrl: String?, privacyUrl: String?): Boolean =
+    enabled && details.holderName.isNotBlank() &&
+        (details.bizumPhone.isNotBlank() || details.cardNumber.isNotBlank()) && termsUrl != null && privacyUrl != null
+
 private fun checkoutEnabled(details: PaymentDetailsDto, termsUrl: String?, privacyUrl: String?): Boolean =
-    readSetting("PAYMENT_ENABLED").equals("true", ignoreCase = true) &&
-        details.bizumPhone.isNotBlank() && details.holderName.isNotBlank() &&
-        termsUrl != null && privacyUrl != null
+    checkoutAvailable(readSetting("PAYMENT_ENABLED").equals("true", ignoreCase = true), details, termsUrl, privacyUrl)
 
 private fun buildQuestion(row: ResultRow, lang: String): QuestionResponse {
     val imageUrl = testImageUrl(row[Questions.imageFilename], IMAGE_BASE_URL)
@@ -178,6 +180,7 @@ fun Application.module() {
     // Браузерной версии нужно явное разрешение на запросы к API.
     // Адреса сайта задаются переменной ALLOWED_ORIGINS в Render, через запятую.
     install(CORS) {
+        allowNonSimpleContentTypes = true
         allowMethod(HttpMethod.Get)
         allowMethod(HttpMethod.Post)
         allowMethod(HttpMethod.Options)
@@ -204,6 +207,7 @@ fun Application.module() {
 
     routing {
         testEditorRoutes()
+        avatarRoutes()
         get("/") {
             call.respondText("Hello, Ktor!")
         }
@@ -1044,15 +1048,20 @@ fun Application.module() {
             val away = AwayMode.state()
             val termsUrl = httpsUrl(readSetting("PAYMENT_TERMS_URL"))
             val privacyUrl = httpsUrl(readSetting("PAYMENT_PRIVACY_URL"))
+            val details = paymentDetails()
             call.respond(
                 PlansResponse(
                     plans = LicenseService.PLANS,
                     paymentInstructions = instructions,
                     awayMode = away.enabled,
                     awayUntil = away.until,
-                    checkoutEnabled = checkoutEnabled(paymentDetails(), termsUrl, privacyUrl),
+                    checkoutEnabled = checkoutEnabled(details, termsUrl, privacyUrl),
                     termsUrl = termsUrl,
-                    privacyUrl = privacyUrl
+                    privacyUrl = privacyUrl,
+                    paymentMethods = buildList {
+                        if (details.bizumPhone.isNotBlank()) add("BIZUM")
+                        if (details.cardNumber.isNotBlank()) add("CARD_TRANSFER")
+                    }
                 )
             )
         }
@@ -1151,7 +1160,7 @@ fun Application.module() {
                 PaymentOrderResponse(
                     success = true,
                     order = order,
-                    details = paymentDetails(),
+                    details = if (order.status == "PENDING") paymentDetails() else null,
                     license = LicenseService.licenseInfo(user)
                 )
             )

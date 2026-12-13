@@ -31,6 +31,12 @@ object UserRepository {
      * Возвращает код ошибки или пустую строку при успехе.
      */
     fun updateProfile(userId: Int, newUsername: String?, newAvatar: String?): String = transaction {
+        val avatar = newAvatar?.trim()
+        if (avatar != null && avatar.isNotEmpty() && avatar !in (1..6).map { "avatar_$it" }) {
+            return@transaction "BAD_AVATAR"
+        }
+        val current = Users.selectAll().where { Users.id eq userId }.forUpdate().singleOrNull()
+            ?: return@transaction "USER_NOT_FOUND"
         if (newUsername != null) {
             val name = newUsername.trim()
             if (name.length < 3 || name.length > 20) return@transaction "BAD_USERNAME"
@@ -43,11 +49,11 @@ object UserRepository {
             Users.update({ Users.id eq userId }) { it[Users.username] = name }
         }
 
-        if (newAvatar != null) {
-            val avatar = newAvatar.trim()
-            val allowed = avatar.isEmpty() || avatar in listOf("avatar_1", "avatar_2", "avatar_3", "avatar_4", "avatar_5", "avatar_6")
-            if (!allowed) return@transaction "BAD_AVATAR"
+        if (avatar != null) {
             Users.update({ Users.id eq userId }) { it[Users.avatar] = avatar }
+            if (current[Users.avatar]?.startsWith(PROFILE_PHOTO_PREFIX) == true) {
+                ProfilePhotos.deleteWhere { ProfilePhotos.userId eq userId }
+            }
         }
 
         ""
@@ -234,6 +240,7 @@ object UserRepository {
             SupportTickets.deleteWhere { SupportTickets.userId eq userId }
             TestResults.deleteWhere { TestResults.userId eq userId }
             TestProgress.deleteWhere { TestProgress.userId eq userId }
+            ProfilePhotos.deleteWhere { ProfilePhotos.userId eq userId }
             Users.deleteWhere { Users.id eq userId } > 0
         }
     }

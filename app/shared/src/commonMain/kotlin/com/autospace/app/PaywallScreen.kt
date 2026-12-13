@@ -357,6 +357,17 @@ private fun PlansBlock(
         return
     }
 
+    val methods = offer.paymentMethods.mapNotNull {
+        when (it) {
+            "BIZUM" -> ps.bizum
+            "CARD_TRANSFER" -> ps.cardTransfer
+            else -> null
+        }
+    }
+    if (methods.isNotEmpty()) {
+        Text(methods.joinToString(" · "), color = Dash.Text2, fontSize = 14.sp)
+    }
+
     val uriHandler = LocalUriHandler.current
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         offer.termsUrl?.let { url ->
@@ -368,9 +379,10 @@ private fun PlansBlock(
     }
     AgreeRow(agreed = agreed, ps = ps, onToggle = onToggleAgree)
     Spacer(Modifier.height(12.dp))
+    val selectedPlan = plans.firstOrNull { it.days == selectedDays }
     PayYellowButton(
-        text = ps.goToPay,
-        enabled = agreed && selectedDays != null && !isCreating,
+        text = selectedPlan?.let { "${ps.goToPay} · ${it.priceEur} €" } ?: ps.goToPay,
+        enabled = agreed && selectedPlan != null && !isCreating,
         loading = isCreating,
         onClick = onPay
     )
@@ -569,10 +581,15 @@ private fun RequisitesPanel(details: PaymentDetailsDto?, ps: PaymentStrings, wid
         Spacer(Modifier.height(12.dp))
 
         val phone = details?.bizumPhone.orEmpty()
+        val card = details?.cardNumber.orEmpty()
         val holder = details?.holderName.orEmpty()
 
         if (phone.isNotBlank()) {
             RequisiteRow(label = ps.bizum, value = phone, ps = ps)
+        }
+        if (card.isNotBlank()) {
+            if (phone.isNotBlank()) Spacer(Modifier.height(10.dp))
+            RequisiteRow(label = ps.card, value = card, ps = ps)
         }
         if (holder.isNotBlank()) {
             Text(

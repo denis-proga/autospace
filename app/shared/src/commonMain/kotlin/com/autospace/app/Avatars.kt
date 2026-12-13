@@ -8,10 +8,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -24,6 +30,7 @@ import autospace.app.shared.generated.resources.avatar_5
 import autospace.app.shared.generated.resources.avatar_6
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
+import kotlinx.coroutines.CancellationException
 
 /**
  * Аватары-роботы. Выбор хранится строкой («avatar_3») рядом с именем пользователя,
@@ -58,7 +65,20 @@ internal fun UserAvatar(
     ring: Color = Color.White.copy(alpha = 0.35f)
 ) {
     val resource = Avatars.resourceFor(avatarId)
-    if (resource == null) {
+    var uploaded by remember(avatarId) { mutableStateOf<ImageBitmap?>(null) }
+    if (profilePhotoId.matches(avatarId)) {
+        LaunchedEffect(avatarId) {
+            try {
+                uploaded = ApiClient.fetchProfilePhoto(avatarId)?.let { decodeImageBitmap(it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                uploaded = null
+            }
+        }
+    }
+    val photo = uploaded
+    if (resource == null && photo == null) {
         AvatarCircle(initial = username, size = size, ring = ring)
         return
     }
@@ -70,11 +90,10 @@ internal fun UserAvatar(
             .border(1.dp, ring, CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        Image(
-            painter = painterResource(resource),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
+        if (photo != null) {
+            Image(photo, null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else if (resource != null) {
+            Image(painterResource(resource), null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
     }
 }

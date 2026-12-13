@@ -183,7 +183,8 @@ data class PlansResponseDto(
     val awayUntil: String = "",
     val checkoutEnabled: Boolean = false,
     val termsUrl: String? = null,
-    val privacyUrl: String? = null
+    val privacyUrl: String? = null,
+    val paymentMethods: List<String> = emptyList()
 )
 
 /** Достижение: подпись берётся по id на клиенте. */
@@ -650,6 +651,26 @@ object ApiClient {
         }
         if (response.status == HttpStatusCode.Unauthorized) throw SessionExpiredException()
         return response.body()
+    }
+
+    internal suspend fun uploadProfilePhoto(bytes: ByteArray): UpdateProfileResponseDto {
+        val response = client.post("$BASE_URL/profile/photo") {
+            auth()
+            contentType(ContentType.Application.OctetStream)
+            setBody(bytes)
+        }
+        return when (response.status) {
+            HttpStatusCode.OK -> response.body()
+            HttpStatusCode.Unauthorized -> throw SessionExpiredException()
+            HttpStatusCode.PayloadTooLarge -> UpdateProfileResponseDto(success = false, code = "PHOTO_TOO_LARGE")
+            HttpStatusCode.UnsupportedMediaType -> UpdateProfileResponseDto(success = false, code = "BAD_PHOTO")
+            else -> UpdateProfileResponseDto(success = false)
+        }
+    }
+
+    internal suspend fun fetchProfilePhoto(id: String): ByteArray? {
+        val response = client.get("$BASE_URL/profile/photo/$id") { auth() }
+        return if (response.status == HttpStatusCode.OK) response.body<ByteArray>() else null
     }
 
     /** Создать заказ. Повторный вызов возвращает тот же активный заказ, а не плодит новые. */

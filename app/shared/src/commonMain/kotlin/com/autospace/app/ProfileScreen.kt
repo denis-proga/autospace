@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -27,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.launch
 import androidx.compose.ui.text.TextStyle
@@ -58,7 +60,7 @@ import androidx.compose.ui.unit.sp
 import io.ktor.util.date.GMTDate
 
 /** Версия приложения: видна в профиле, чтобы по жалобе понимать, какая у человека сборка. */
-const val APP_VERSION = "2.0.0"
+const val APP_VERSION = "3.0.1"
 
 private fun profTwo(n: Int): String = n.toString().padStart(2, '0')
 
@@ -102,12 +104,16 @@ fun ProfileScreen(
     var editingName by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf("") }
     var nameError by remember { mutableStateOf<String?>(null) }
+    var photoError by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val avatarId = license?.avatar.orEmpty()
+    val photoStrings = profilePhotoStrings(language)
 
     fun saveProfile(newName: String?, newAvatar: String?) {
+        if (saving || (newAvatar != null && license == null)) return
         saving = true
         nameError = null
+        if (newAvatar != null) photoError = null
         scope.launch {
             try {
                 val response = ApiClient.updateProfile(UpdateProfileRequestDto(username = newName, avatar = newAvatar))
@@ -130,6 +136,39 @@ fun ProfileScreen(
                 if (e is SessionExpiredException) onLogout() else nameError = friendlyServerErrorMessage(e, strings)
             }
             saving = false
+        }
+    }
+
+    val openPhotoPicker = rememberAvatarPicker { selection ->
+        if (!saving && license != null) {
+            photoError = when (selection) {
+                AvatarPickResult.TooLarge -> photoStrings.tooLarge
+                AvatarPickResult.Unreadable -> photoStrings.badImage
+                is AvatarPickResult.Picked -> {
+                    saving = true
+                    scope.launch {
+                        try {
+                            val response = ApiClient.uploadProfilePhoto(selection.bytes)
+                            if (response.success) {
+                                license = license?.copy(avatar = response.avatar)
+                                MenuAvatar.id = response.avatar
+                            } else {
+                                photoError = when (response.code) {
+                                    "PHOTO_TOO_LARGE" -> photoStrings.tooLarge
+                                    "BAD_PHOTO" -> photoStrings.badImage
+                                    else -> strings.errorGeneric
+                                }
+                            }
+                        } catch (e: Exception) {
+                            if (e is SessionExpiredException) onLogout()
+                            else photoError = friendlyServerErrorMessage(e, strings)
+                        } finally {
+                            saving = false
+                        }
+                    }
+                    null
+                }
+            }
         }
     }
 
@@ -256,9 +295,10 @@ fun ProfileScreen(
                 DashPanel(padding = if (wide) 20.dp else 14.dp) {
                     SectionTitle(ps.avatarSection, wide)
                     Spacer(Modifier.height(12.dp))
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(if (wide) 14.dp else 8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(if (wide) 14.dp else 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Avatars.ids.forEach { id ->
                             AvatarOption(
@@ -270,6 +310,18 @@ fun ProfileScreen(
                             )
                         }
                     }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = openPhotoPicker, enabled = !saving && license != null) {
+                            Text(photoStrings.upload)
+                        }
+                        if (profilePhotoId.matches(avatarId)) {
+                            TextButton(onClick = { saveProfile(null, "") }, enabled = !saving) {
+                                Text(photoStrings.remove)
+                            }
+                        }
+                    }
+                    Text(photoStrings.hint, color = Dash.Text2, fontSize = 12.sp)
+                    photoError?.let { Text(it, color = Dash.Red, fontSize = 13.sp) }
                 }
 
                 Spacer(Modifier.height(if (wide) 16.dp else 12.dp))

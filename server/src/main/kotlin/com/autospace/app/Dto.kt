@@ -179,7 +179,8 @@ data class PlansResponse(
     val awayUntil: String = "",
     val checkoutEnabled: Boolean = false,
     val termsUrl: String? = null,
-    val privacyUrl: String? = null
+    val privacyUrl: String? = null,
+    val paymentMethods: List<String> = emptyList()
 )
 
 @Serializable

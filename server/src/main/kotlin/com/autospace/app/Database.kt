@@ -238,7 +238,7 @@ fun initDatabase() {
     transaction {
         SchemaUtils.createMissingTablesAndColumns(
             Users, TestResults, Questions, TestProgress, DemoSlots, PaymentClaims, UserAnswers,
-            SupportTickets, AppSettings, DailyAnswers, TestDrafts, TestImages
+            SupportTickets, AppSettings, DailyAnswers, TestDrafts, TestImages, ProfilePhotos
         )
 
         // Статуса PENDING больше нет: новый пользователь сразу получает демо

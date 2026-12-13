@@ -1,5 +1,36 @@
 package com.autospace.app
 
+internal data class ProfilePhotoStrings(
+    val upload: String,
+    val remove: String,
+    val hint: String,
+    val tooLarge: String,
+    val badImage: String
+)
+
+internal fun profilePhotoStrings(language: Language): ProfilePhotoStrings = when (language) {
+    Language.RUSSIAN -> ProfilePhotoStrings(
+        "Загрузить фото", "Удалить фото", "JPEG или PNG, до 8 МБ. Фото видно в рейтинге.",
+        "Фото больше 8 МБ.", "Выберите читаемое фото в формате JPEG или PNG."
+    )
+    Language.ENGLISH -> ProfilePhotoStrings(
+        "Upload photo", "Remove photo", "JPEG or PNG, up to 8 MB. Your photo is visible on the leaderboard.",
+        "The photo is over 8 MB.", "Choose a readable JPEG or PNG photo."
+    )
+    Language.SPANISH -> ProfilePhotoStrings(
+        "Subir foto", "Quitar foto", "JPEG o PNG, hasta 8 MB. Tu foto es visible en la clasificación.",
+        "La foto supera los 8 MB.", "Elige una imagen JPEG o PNG válida."
+    )
+    Language.GERMAN -> ProfilePhotoStrings(
+        "Foto hochladen", "Foto entfernen", "JPEG oder PNG, bis zu 8 MB. Dein Foto ist in der Rangliste sichtbar.",
+        "Das Foto ist größer als 8 MB.", "Wähle ein gültiges JPEG- oder PNG-Foto."
+    )
+    Language.UKRAINIAN -> ProfilePhotoStrings(
+        "Завантажити фото", "Видалити фото", "JPEG або PNG, до 8 МБ. Фото видно в рейтингу.",
+        "Фото перевищує 8 МБ.", "Виберіть дійсне фото у форматі JPEG або PNG."
+    )
+}
+
 /** Строки экрана профиля. Отдельный класс: в AppStrings уже 245 полей, лимит JVM исчерпан. */
 internal class ProfileStrings(
     val title: String,

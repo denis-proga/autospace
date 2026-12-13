@@ -2,10 +2,14 @@ package com.autospace.app
 
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.options
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.call.body
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
@@ -22,6 +26,9 @@ import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -34,7 +41,7 @@ class PilotTest {
 
     private fun database(): Database {
         val db = Database.connect("jdbc:sqlite:${temporary.newFile().absolutePath}", driver = "org.sqlite.JDBC")
-        transaction(db) { SchemaUtils.create(Users, Questions, AppSettings, TestDrafts, TestImages, PaymentClaims) }
+        transaction(db) { SchemaUtils.create(Users, Questions, AppSettings, TestDrafts, TestImages, PaymentClaims, ProfilePhotos) }
         return db
     }
 
@@ -112,5 +119,75 @@ class PilotTest {
         assertEquals(beforeRetry, transaction(db) {
             Users.selectAll().where { Users.id eq userId }.single()[Users.licenseExpiresAt]
         })
+    }
+
+    @Test
+    fun eitherConfiguredTransferMethodCanEnableCheckout() {
+        val bizum = PaymentDetailsDto(bizumPhone = "TEST_BIZUM", cardNumber = "", holderName = "Test recipient")
+        val card = bizum.copy(bizumPhone = "", cardNumber = "TEST_CARD")
+        val terms = "https://example.test/terms"
+        val privacy = "https://example.test/privacy"
+        assertTrue(checkoutAvailable(true, bizum, terms, privacy))
+        assertTrue(checkoutAvailable(true, card, terms, privacy))
+        assertFalse(checkoutAvailable(true, card.copy(cardNumber = ""), terms, privacy))
+        assertFalse(checkoutAvailable(false, card, terms, privacy))
+        assertFalse(checkoutAvailable(true, card, null, privacy))
+    }
+
+    @Test
+    fun profilePhotoCanBeReplacedAndRemovedWithoutLosingDefaultAvatars() {
+        val db = database()
+        val token = "photo-test-secret"
+        val userId = addUser(db, token)
+        val input = ByteArrayOutputStream()
+        ImageIO.write(BufferedImage(200, 400, BufferedImage.TYPE_INT_RGB), "png", input)
+
+        testApplication {
+            application {
+                install(ContentNegotiation) { json() }
+                routing { avatarRoutes() }
+            }
+            suspend fun upload(bytes: ByteArray) = client.post("/profile/photo") {
+                bearerAuth(token)
+                contentType(ContentType.Application.OctetStream)
+                setBody(bytes)
+            }
+            assertEquals(HttpStatusCode.UnsupportedMediaType, upload("not an image".encodeToByteArray()).status)
+
+            val first = upload(input.toByteArray())
+            assertEquals(HttpStatusCode.OK, first.status)
+            val oldKey = UserRepository.avatarOf(userId)
+            assertTrue(oldKey.startsWith(PROFILE_PHOTO_PREFIX))
+            assertEquals(HttpStatusCode.Unauthorized, client.get("/profile/photo/$oldKey").status)
+
+            val second = upload(input.toByteArray())
+            assertEquals(HttpStatusCode.OK, second.status)
+            val currentKey = UserRepository.avatarOf(userId)
+            assertTrue(oldKey != currentKey)
+            assertEquals(HttpStatusCode.NotFound, client.get("/profile/photo/$oldKey") { bearerAuth(token) }.status)
+
+            val current = client.get("/profile/photo/$currentKey") { bearerAuth(token) }
+            assertEquals(HttpStatusCode.OK, current.status)
+            val square = ImageIO.read(current.body<ByteArray>().inputStream())
+            assertEquals(320, square.width)
+            assertEquals(320, square.height)
+
+            assertEquals("", UserRepository.updateProfile(userId, null, "avatar_2"))
+            assertEquals("avatar_2", UserRepository.avatarOf(userId))
+            assertEquals(HttpStatusCode.NotFound, client.get("/profile/photo/$currentKey") { bearerAuth(token) }.status)
+        }
+    }
+
+    @Test
+    fun browserCanPreflightPhotoUploadFromAllowedOrigin() = testApplication {
+        application { module() }
+        val origin = "http://localhost:8080"
+        val response = client.options("/profile/photo") {
+            header(HttpHeaders.Origin, origin)
+            header(HttpHeaders.AccessControlRequestMethod, "POST")
+            header(HttpHeaders.AccessControlRequestHeaders, "authorization,content-type")
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals(origin, response.headers[HttpHeaders.AccessControlAllowOrigin])
     }
 }
