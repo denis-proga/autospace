@@ -58,10 +58,11 @@ class PilotTest {
     }
 
     @Test
-    fun editorPublishesOnlyCompleteTestsAndRejectsStudents() {
+    fun editorRequiresOwnerKeyAndPublishesOnlyCompleteTests() {
         val db = database()
-        val adminId = addUser(db, "admin-test-secret")
         addUser(db, "student-test-secret")
+        val ownerKey = "ab".repeat(32)
+        var configuredKey = ""
         val original = EditorText("¿Qué debes hacer?", listOf("A", "B", "C"), "Explicación")
         val question = EditorQuestion(mapOf("es" to original))
         val complete = EditorDraft("Permiso B", List(30) { question })
@@ -69,15 +70,30 @@ class PilotTest {
         testApplication {
             application {
                 install(ContentNegotiation) { json() }
-                routing { testEditorRoutes { adminId } }
+                routing { testEditorRoutes { configuredKey } }
             }
-            assertEquals(HttpStatusCode.Forbidden, client.get("/editor/api/drafts") {
+            assertEquals(HttpStatusCode.Unauthorized, client.get("/editor/api/drafts") {
                 bearerAuth("student-test-secret")
             }.status)
 
+            suspend fun signIn(key: String) = client.post("/editor/api/session") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(mapOf("accessKey" to key)))
+            }
+
+            assertEquals(HttpStatusCode.ServiceUnavailable, signIn(ownerKey).status)
+            configuredKey = ownerKey
+            assertEquals(HttpStatusCode.Unauthorized, signIn("cd".repeat(32)).status)
+            assertEquals(HttpStatusCode.Unauthorized, client.get("/editor/api/drafts") {
+                bearerAuth(ownerKey)
+            }.status)
+            val login = signIn(ownerKey)
+            assertEquals(HttpStatusCode.OK, login.status)
+            val token = Json.decodeFromString<Map<String, String>>(login.bodyAsText()).getValue("token")
+
             suspend fun create(draft: EditorDraft): DraftRecord {
                 val response = client.post("/editor/api/drafts") {
-                    bearerAuth("admin-test-secret")
+                    bearerAuth(token)
                     contentType(ContentType.Application.Json)
                     setBody(Json.encodeToString(draft))
                 }
@@ -87,18 +103,21 @@ class PilotTest {
 
             val incomplete = create(complete.copy(questions = listOf(question)))
             assertEquals(HttpStatusCode.Conflict, client.post("/editor/api/drafts/${incomplete.id}/publish?revision=1") {
-                bearerAuth("admin-test-secret")
+                bearerAuth(token)
             }.status)
 
             val draft = create(complete)
             assertEquals(0L, transaction(db) { Questions.selectAll().count() })
             val path = "/editor/api/drafts/${draft.id}/publish?revision=1"
-            val first = client.post(path) { bearerAuth("admin-test-secret") }
-            val second = client.post(path) { bearerAuth("admin-test-secret") }
+            val first = client.post(path) { bearerAuth(token) }
+            val second = client.post(path) { bearerAuth(token) }
             assertEquals(HttpStatusCode.OK, first.status)
             assertEquals(first.bodyAsText(), second.bodyAsText())
             assertEquals(30L, transaction(db) { Questions.selectAll().count() })
             assertEquals(original, decodeEditorText(Json.encodeToString(question.translations), "uk"))
+
+            assertEquals(HttpStatusCode.NoContent, client.post("/editor/api/logout") { bearerAuth(token) }.status)
+            assertEquals(HttpStatusCode.Unauthorized, client.get("/editor/api/drafts") { bearerAuth(token) }.status)
         }
     }
 

@@ -27,8 +27,18 @@ async function request(path, method = "GET", data, expectJson = true) {
         method, headers, cache: "no-store",
         body: data === undefined ? undefined : JSON.stringify(data)
     });
-    if (response.status === 401) throw new Error("Сессия истекла. Войдите заново.");
-    if (response.status === 403) throw new Error("У этого аккаунта нет доступа к редактору.");
+    if (response.status === 401) {
+        if (path === "/editor/api/session") throw new Error("Неверный ключ владельца.");
+        token = "";
+        byId("login").hidden = false;
+        byId("workspace").hidden = true;
+        byId("logout").hidden = true;
+        throw new Error("Сессия истекла. Введите ключ владельца заново.");
+    }
+    if (response.status === 503 && path === "/editor/api/session") {
+        throw new Error("Ключ владельца пока не настроен на сервере.");
+    }
+    if (response.status === 429) throw new Error("Слишком много попыток. Попробуйте позже.");
     if (response.status === 409) throw new Error("Черновик уже изменён, опубликован или не заполнен. Проверьте список и данные.");
     if (!response.ok) throw new Error("Запрос не выполнен (" + response.status + ").");
     return expectJson ? response.json() : response.blob();
@@ -81,13 +91,11 @@ byId("login").onsubmit = (event) => {
     event.preventDefault();
     run(async () => {
         const inputs = new FormData(event.currentTarget);
-        const response = await request("/login", "POST", {
-            username: inputs.get("username"), password: inputs.get("password")
-        });
-        if (!response.success || !response.token) throw new Error("Вход не выполнен. Проверьте логин и пароль.");
+        const accessKey = inputs.get("accessKey").trim();
+        byId("login").reset();
+        const response = await request("/editor/api/session", "POST", { accessKey });
         token = response.token;
         try { await updateList(); } catch (error) { token = ""; throw error; }
-        byId("login").reset();
         byId("login").hidden = true;
         byId("workspace").hidden = false;
         byId("logout").hidden = false;
@@ -97,8 +105,11 @@ byId("login").onsubmit = (event) => {
 
 byId("logout").onclick = () => {
     if (!canLeave()) return;
-    dirty = false;
-    window.location.reload();
+    run(async () => {
+        await request("/editor/api/logout", "POST", undefined, false);
+        dirty = false;
+        window.location.reload();
+    });
 };
 
 byId("new").onclick = () => {

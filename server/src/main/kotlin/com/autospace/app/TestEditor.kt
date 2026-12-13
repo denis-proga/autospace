@@ -4,6 +4,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.request.header
 import io.ktor.server.request.receive
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -27,12 +28,16 @@ import org.jetbrains.exposed.sql.select
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
+import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 private const val IMAGE_LIMIT = 256 * 1024
 private const val IMAGE_PREFIX = "upload:"
 private const val PUBLISH_LOCK = "publish-test-lock"
+private const val EDITOR_SESSION_MS = 12 * 60 * 60 * 1000L
+private val editorKeyFormat = Regex("[0-9a-f]{64}")
 private val editorLanguages = setOf("es", "en", "de", "uk", "ru")
 
 internal object TestDrafts : Table("test_drafts") {
@@ -87,6 +92,17 @@ private data class UploadImage(val base64: String)
 @Serializable
 private data class UploadedImage(val id: String)
 
+@Serializable
+private data class OwnerLogin(val accessKey: String)
+
+@Serializable
+private data class OwnerLoginResponse(val token: String)
+
+private data class EditorSession(val token: String, val expiresAt: Long) {
+    fun matches(authorization: String?): Boolean =
+        System.currentTimeMillis() < expiresAt && authorization == "Bearer $token"
+}
+
 internal fun decodeEditorText(json: String, language: String): EditorText {
     val texts = Json.decodeFromString<Map<String, EditorText>>(json)
     return texts[language] ?: texts.getValue("es")
@@ -127,10 +143,10 @@ private fun EditorDraft.readyToPublish(): Boolean =
 
 private fun String.toUuid(): UUID? = runCatching { UUID.fromString(this) }.getOrNull()
 
-private suspend fun ApplicationCall.editorAccess(adminId: () -> Int?): Boolean {
-    val user = requireUser() ?: return false
-    if (user.id == adminId()) return true
-    respond(HttpStatusCode.Forbidden)
+private suspend fun ApplicationCall.editorAccess(session: EditorSession?): Boolean {
+    response.header(HttpHeaders.CacheControl, "no-store")
+    if (session?.matches(request.header(HttpHeaders.Authorization)) == true) return true
+    respond(HttpStatusCode.Unauthorized)
     return false
 }
 
@@ -155,7 +171,8 @@ private suspend fun ApplicationCall.serveImage(public: Boolean) {
     respondBytes(image.first, image.second)
 }
 
-internal fun Route.testEditorRoutes(adminId: () -> Int? = { readSetting("EDITOR_ADMIN_USER_ID").toIntOrNull() }) {
+internal fun Route.testEditorRoutes(ownerKey: () -> String = { readSetting("EDITOR_OWNER_KEY") }) {
+    val session = AtomicReference<EditorSession?>()
     get("/test-images/{id}") { call.serveImage(public = true) }
 
     route("/editor") {
@@ -163,21 +180,47 @@ internal fun Route.testEditorRoutes(adminId: () -> Int? = { readSetting("EDITOR_
         get("/app.css") { call.editorAsset("app.css", ContentType.Text.CSS) }
         get("/app.js") { call.editorAsset("app.js", ContentType.Application.JavaScript) }
 
+        post("/api/session") {
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            val configuredKey = ownerKey()
+            if (!editorKeyFormat.matches(configuredKey)) {
+                return@post call.respond(HttpStatusCode.ServiceUnavailable)
+            }
+            if (!RateLimiter.allow("editor-login:${call.clientIp()}", 10, 10 * 60_000L)) {
+                return@post call.respond(HttpStatusCode.TooManyRequests)
+            }
+            val suppliedKey = call.receive<OwnerLogin>().accessKey
+            if (!editorKeyFormat.matches(suppliedKey) ||
+                !MessageDigest.isEqual(configuredKey.encodeToByteArray(), suppliedKey.encodeToByteArray())
+            ) {
+                return@post call.respond(HttpStatusCode.Unauthorized)
+            }
+            val newSession = EditorSession("editor-${UUID.randomUUID()}", System.currentTimeMillis() + EDITOR_SESSION_MS)
+            session.set(newSession)
+            call.respond(OwnerLoginResponse(newSession.token))
+        }
+        post("/api/logout") {
+            val current = session.get()
+            if (!call.editorAccess(current)) return@post
+            session.compareAndSet(current, null)
+            call.respond(HttpStatusCode.NoContent)
+        }
+
         get("/api/drafts") {
-            if (!call.editorAccess(adminId)) return@get
+            if (!call.editorAccess(session.get())) return@get
             call.respond(transaction {
                 TestDrafts.select(TestDrafts.id, TestDrafts.title, TestDrafts.testNumber).orderBy(TestDrafts.id)
                     .map { DraftSummary(it[TestDrafts.id], it[TestDrafts.title], it[TestDrafts.testNumber]) }
             })
         }
         get("/api/drafts/{id}") {
-            if (!call.editorAccess(adminId)) return@get
+            if (!call.editorAccess(session.get())) return@get
             val id = call.parameters["id"]?.toIntOrNull() ?: return@get call.respond(HttpStatusCode.NotFound)
             val draft = transaction { TestDrafts.selectAll().where { TestDrafts.id eq id }.singleOrNull()?.toDraft() }
             if (draft == null) call.respond(HttpStatusCode.NotFound) else call.respond(draft)
         }
         post("/api/drafts") {
-            if (!call.editorAccess(adminId)) return@post
+            if (!call.editorAccess(session.get())) return@post
             val request = call.receive<EditorDraft>()
             if (!request.validStructure()) return@post call.respond(HttpStatusCode.BadRequest)
             val saved = transaction {
@@ -190,7 +233,7 @@ internal fun Route.testEditorRoutes(adminId: () -> Int? = { readSetting("EDITOR_
             call.respond(HttpStatusCode.Created, saved)
         }
         put("/api/drafts/{id}") {
-            if (!call.editorAccess(adminId)) return@put
+            if (!call.editorAccess(session.get())) return@put
             val id = call.parameters["id"]?.toIntOrNull() ?: return@put call.respond(HttpStatusCode.NotFound)
             val request = call.receive<EditorDraft>()
             if (!request.validStructure()) return@put call.respond(HttpStatusCode.BadRequest)
@@ -211,7 +254,7 @@ internal fun Route.testEditorRoutes(adminId: () -> Int? = { readSetting("EDITOR_
             if (saved == null) call.respond(HttpStatusCode.Conflict) else call.respond(saved)
         }
         post("/api/drafts/{id}/publish") {
-            if (!call.editorAccess(adminId)) return@post
+            if (!call.editorAccess(session.get())) return@post
             val id = call.parameters["id"]?.toIntOrNull() ?: return@post call.respond(HttpStatusCode.NotFound)
             val expectedRevision = call.request.queryParameters["revision"]?.toIntOrNull()
                 ?: return@post call.respond(HttpStatusCode.BadRequest)
@@ -219,7 +262,7 @@ internal fun Route.testEditorRoutes(adminId: () -> Int? = { readSetting("EDITOR_
             if (publication == null) call.respond(HttpStatusCode.Conflict) else call.respond(publication)
         }
         post("/api/images") {
-            if (!call.editorAccess(adminId)) return@post
+            if (!call.editorAccess(session.get())) return@post
             val request = call.receive<UploadImage>()
             if (request.base64.length > (IMAGE_LIMIT + 2) / 3 * 4) {
                 return@post call.respond(HttpStatusCode.PayloadTooLarge)
@@ -243,7 +286,7 @@ internal fun Route.testEditorRoutes(adminId: () -> Int? = { readSetting("EDITOR_
             call.respond(HttpStatusCode.Created, UploadedImage(id.toString()))
         }
         get("/api/images/{id}") {
-            if (call.editorAccess(adminId)) call.serveImage(public = false)
+            if (call.editorAccess(session.get())) call.serveImage(public = false)
         }
     }
 }

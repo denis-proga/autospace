@@ -55,7 +55,7 @@ private fun localizedNullableText(base: String?, localized: String?): String? {
 }
 
 /** IP клиента для ограничения частоты запросов (за прокси Render берём первый адрес из X-Forwarded-For). */
-private fun ApplicationCall.clientIp(): String {
+internal fun ApplicationCall.clientIp(): String {
     val forwarded = request.headers["X-Forwarded-For"]?.split(",")?.firstOrNull()?.trim()
     return if (!forwarded.isNullOrEmpty()) forwarded else request.local.remoteHost
 }
