@@ -1,0 +1,116 @@
+package com.autospace.app
+
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.install
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
+import kotlinx.serialization.json.Json
+import org.jetbrains.exposed.sql.Database
+import org.jetbrains.exposed.sql.SchemaUtils
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.insert
+import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.transactions.transaction
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class PilotTest {
+    @get:Rule
+    val temporary = TemporaryFolder()
+
+    private fun database(): Database {
+        val db = Database.connect("jdbc:sqlite:${temporary.newFile().absolutePath}", driver = "org.sqlite.JDBC")
+        transaction(db) { SchemaUtils.create(Users, Questions, AppSettings, TestDrafts, TestImages, PaymentClaims) }
+        return db
+    }
+
+    private fun addUser(db: Database, token: String): Int = transaction(db) {
+        Users.insert {
+            it[firstName] = "Test"
+            it[lastName] = "User"
+            it[email] = "$token@example.test"
+            it[username] = token
+            it[passwordHash] = "unused"
+            it[licenseStatus] = "DEMO"
+            it[sessionToken] = token
+        } get Users.id
+    }
+
+    @Test
+    fun editorPublishesOnlyCompleteTestsAndRejectsStudents() {
+        val db = database()
+        val adminId = addUser(db, "admin-test-secret")
+        addUser(db, "student-test-secret")
+        val original = EditorText("¿Qué debes hacer?", listOf("A", "B", "C"), "Explicación")
+        val question = EditorQuestion(mapOf("es" to original))
+        val complete = EditorDraft("Permiso B", List(30) { question })
+
+        testApplication {
+            application {
+                install(ContentNegotiation) { json() }
+                routing { testEditorRoutes { adminId } }
+            }
+            assertEquals(HttpStatusCode.Forbidden, client.get("/editor/api/drafts") {
+                bearerAuth("student-test-secret")
+            }.status)
+
+            suspend fun create(draft: EditorDraft): DraftRecord {
+                val response = client.post("/editor/api/drafts") {
+                    bearerAuth("admin-test-secret")
+                    contentType(ContentType.Application.Json)
+                    setBody(Json.encodeToString(draft))
+                }
+                assertEquals(HttpStatusCode.Created, response.status)
+                return Json.decodeFromString<DraftRecord>(response.bodyAsText())
+            }
+
+            val incomplete = create(complete.copy(questions = listOf(question)))
+            assertEquals(HttpStatusCode.Conflict, client.post("/editor/api/drafts/${incomplete.id}/publish?revision=1") {
+                bearerAuth("admin-test-secret")
+            }.status)
+
+            val draft = create(complete)
+            assertEquals(0L, transaction(db) { Questions.selectAll().count() })
+            val path = "/editor/api/drafts/${draft.id}/publish?revision=1"
+            val first = client.post(path) { bearerAuth("admin-test-secret") }
+            val second = client.post(path) { bearerAuth("admin-test-secret") }
+            assertEquals(HttpStatusCode.OK, first.status)
+            assertEquals(first.bodyAsText(), second.bodyAsText())
+            assertEquals(30L, transaction(db) { Questions.selectAll().count() })
+            assertEquals(original, decodeEditorText(Json.encodeToString(question.translations), "uk"))
+        }
+    }
+
+    @Test
+    fun confirmingTransferTwiceOnlyExtendsAccessOnce() {
+        val db = database()
+        val userId = addUser(db, "payment-test-secret")
+        val order = assertNotNull(PaymentOrders.create(userId, 7, 10)).order
+        val repeated = assertNotNull(PaymentOrders.create(userId, 7, 10))
+        assertEquals(order.orderId, repeated.order.orderId)
+        assertFalse(repeated.created)
+        assertTrue(PaymentOrders.markPaid(order.orderId).success)
+        val beforeRetry = transaction(db) {
+            Users.selectAll().where { Users.id eq userId }.single()[Users.licenseExpiresAt]
+        }
+        assertNotNull(beforeRetry)
+        assertFalse(PaymentOrders.markPaid(order.orderId).success)
+        assertEquals(beforeRetry, transaction(db) {
+            Users.selectAll().where { Users.id eq userId }.single()[Users.licenseExpiresAt]
+        })
+    }
+}

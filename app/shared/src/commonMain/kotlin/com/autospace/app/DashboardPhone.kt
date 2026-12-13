@@ -440,7 +440,7 @@ private fun PhoneTests(
         ) { test, modifier ->
             TestTile(
                 number = test.number,
-                label = "${strings.commonTestWord} ${test.number}",
+                label = test.title ?: "${strings.commonTestWord} ${test.number}",
                 state = stateFor(test),
                 onClick = { onTileClick(test) },
                 modifier = modifier,

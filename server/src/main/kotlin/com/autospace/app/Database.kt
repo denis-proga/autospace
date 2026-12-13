@@ -163,6 +163,7 @@ object Questions : Table("questions") {
     val optionD = text("option_d").nullable()
     val correctOption = varchar("correct_option", 1)
     val explanation = text("explanation")
+    val editorTranslations = text("editor_translations").nullable()
 
     val questionTextEn = text("question_text_en").nullable()
     val optionAEn = text("option_a_en").nullable()
@@ -235,7 +236,10 @@ fun initDatabase() {
     }
 
     transaction {
-        SchemaUtils.createMissingTablesAndColumns(Users, TestResults, Questions, TestProgress, DemoSlots, PaymentClaims, UserAnswers, SupportTickets, AppSettings, DailyAnswers)
+        SchemaUtils.createMissingTablesAndColumns(
+            Users, TestResults, Questions, TestProgress, DemoSlots, PaymentClaims, UserAnswers,
+            SupportTickets, AppSettings, DailyAnswers, TestDrafts, TestImages
+        )
 
         // Статуса PENDING больше нет: новый пользователь сразу получает демо
         Users.update({ Users.licenseStatus eq "PENDING" }) {

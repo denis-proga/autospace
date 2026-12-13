@@ -180,7 +180,10 @@ data class PlansResponseDto(
     val paymentInstructions: String = "",
     // режим отъезда: оплату принять некому, прежним пользователям тесты открыты как подарок
     val awayMode: Boolean = false,
-    val awayUntil: String = ""
+    val awayUntil: String = "",
+    val checkoutEnabled: Boolean = false,
+    val termsUrl: String? = null,
+    val privacyUrl: String? = null
 )
 
 /** Достижение: подпись берётся по id на клиенте. */
@@ -491,6 +494,18 @@ object ApiClient {
 
     suspend fun getResults(username: String): StatsResponseDto {
         return client.get("$BASE_URL/results/$username") { auth() }.body()
+    }
+
+    suspend fun getTests(): List<TestInfo> {
+        val response = client.get("$BASE_URL/tests") { auth() }
+        if (response.status == HttpStatusCode.Unauthorized) throw SessionExpiredException()
+        check(response.status == HttpStatusCode.OK)
+        return response.body()
+    }
+
+    internal suspend fun getRelease(platform: String): ReleaseInfo? {
+        val response = client.get("$BASE_URL/releases/$platform")
+        return if (response.status == HttpStatusCode.OK) response.body<ReleaseInfo>() else null
     }
 
     suspend fun getQuestions(testNumber: Int, lang: String): QuestionsListResponseDto {

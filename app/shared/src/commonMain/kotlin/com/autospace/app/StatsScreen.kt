@@ -74,11 +74,11 @@ private class StatsSummary(
     val examAttempts: Int
 )
 
-private fun statsSummarize(results: List<TestResultItemDto>): StatsSummary {
+private fun statsSummarize(results: List<TestResultItemDto>, testCount: Int): StatsSummary {
     val exams = results.filter { it.mode == "EXAM" }
     return StatsSummary(
         testsPassed = results.filter { statsIsPass(it) }.map { it.testNumber }.distinct().size,
-        testsTotal = generateTestList().size,
+        testsTotal = testCount,
         avgPercent = if (results.isEmpty()) 0 else results.sumOf { statsPercent(it) } / results.size,
         correct = results.sumOf { it.correctCount },
         answered = results.sumOf { it.totalQuestions },
@@ -114,6 +114,7 @@ private fun statsFullDate(epochMillis: Long): String {
 fun StatsScreen(
     isLoading: Boolean,
     results: List<TestResultItemDto>,
+    testCount: Int,
     onBack: () -> Unit
 ) {
     val strings = LocalStrings.current
@@ -190,7 +191,7 @@ fun StatsScreen(
                         )
                     }
 
-                    else -> StatsContent(results = results, st = st, strings = strings, wide = wide)
+                    else -> StatsContent(results = results, testCount = testCount, st = st, strings = strings, wide = wide)
                 }
 
                 Spacer(Modifier.height(24.dp))
@@ -208,10 +209,10 @@ private class StatCardData(
 )
 
 @Composable
-private fun StatsContent(results: List<TestResultItemDto>, st: StatsStrings, strings: AppStrings, wide: Boolean) {
-    val summary = remember(results) { statsSummarize(results) }
+private fun StatsContent(results: List<TestResultItemDto>, testCount: Int, st: StatsStrings, strings: AppStrings, wide: Boolean) {
+    val summary = remember(results, testCount) { statsSummarize(results, testCount) }
     val cards = listOf(
-        StatCardData(0, Brand.Yellow, st.cardTests, summary.testsPassed.toString(), st.ofTotal(summary.testsTotal.toString())),
+        StatCardData(0, Brand.Yellow, st.cardTests, summary.testsPassed.toString(), summary.testsTotal.takeIf { it >= summary.testsPassed && it > 0 }?.let { st.ofTotal(it.toString()) }),
         StatCardData(1, Dash.Green, st.cardAvg, "${summary.avgPercent}%", null),
         StatCardData(2, Brand.Yellow, st.cardCorrect, statsGroupDigits(summary.correct), st.ofTotal(statsGroupDigits(summary.answered))),
         StatCardData(

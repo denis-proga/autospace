@@ -1,14 +1,14 @@
 package com.autospace.app
 
+import kotlinx.serialization.Serializable
+
 enum class TestMode {
     LEARNING,
     EXAM
 }
 
+@Serializable
 data class TestInfo(
-    val number: Int
+    val number: Int,
+    val title: String? = null
 )
-
-fun generateTestList(): List<TestInfo> {
-    return (1..50).map { number -> TestInfo(number = number) }
-}

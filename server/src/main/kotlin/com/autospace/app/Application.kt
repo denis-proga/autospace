@@ -28,6 +28,7 @@ import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
 import java.util.UUID
+import java.net.URI
 
 fun main() {
     initDatabase()
@@ -63,7 +64,7 @@ private fun ApplicationCall.clientIp(): String {
  * Проверяет токен из заголовка Authorization: Bearer <token>.
  * При ошибке сама отвечает клиенту и возвращает null: вызывающий просто делает return.
  */
-private suspend fun ApplicationCall.requireUser(allowBlocked: Boolean = false): AuthUser? {
+internal suspend fun ApplicationCall.requireUser(allowBlocked: Boolean = false): AuthUser? {
     val user = LicenseService.authenticate(request.headers["Authorization"])
     if (user == null) {
         respond(HttpStatusCode.Unauthorized, ApiError(success = false, code = "UNAUTHORIZED", message = "Invalid session"))
@@ -79,11 +80,37 @@ private suspend fun ApplicationCall.requireUser(allowBlocked: Boolean = false): 
 /** Реквизиты для перевода: задаются переменными окружения на Render, в коде их нет. */
 private fun paymentDetails(): PaymentDetailsDto = PaymentDetailsDto(
     bizumPhone = readSetting("PAYMENT_BIZUM_PHONE"),
-    cardNumber = readSetting("PAYMENT_CARD_NUMBER"),
+    cardNumber = "",
     holderName = readSetting("PAYMENT_HOLDER_NAME")
 )
 
+internal fun httpsUrl(value: String): String? {
+    val url = value.trim()
+    val uri = runCatching { URI(url) }.getOrNull() ?: return null
+    return url.takeIf { uri.scheme == "https" && uri.host != null && uri.userInfo == null }
+}
+
+private fun checkoutEnabled(details: PaymentDetailsDto, termsUrl: String?, privacyUrl: String?): Boolean =
+    readSetting("PAYMENT_ENABLED").equals("true", ignoreCase = true) &&
+        details.bizumPhone.isNotBlank() && details.holderName.isNotBlank() &&
+        termsUrl != null && privacyUrl != null
+
 private fun buildQuestion(row: ResultRow, lang: String): QuestionResponse {
+    val imageUrl = testImageUrl(row[Questions.imageFilename], IMAGE_BASE_URL)
+    row[Questions.editorTranslations]?.let { translations ->
+        val text = decodeEditorText(translations, lang)
+        return QuestionResponse(
+            id = row[Questions.id],
+            imageUrl = imageUrl,
+            questionText = text.question,
+            optionA = text.options[0],
+            optionB = text.options[1],
+            optionC = text.options.getOrNull(2),
+            optionD = text.options.getOrNull(3),
+            correctOption = row[Questions.correctOption],
+            explanation = text.explanation
+        )
+    }
     val qText: String
     val oA: String
     val oB: String
@@ -136,7 +163,7 @@ private fun buildQuestion(row: ResultRow, lang: String): QuestionResponse {
 
     return QuestionResponse(
         id = row[Questions.id],
-        imageUrl = IMAGE_BASE_URL + row[Questions.imageFilename],
+        imageUrl = imageUrl,
         questionText = qText,
         optionA = oA,
         optionB = oB,
@@ -176,8 +203,41 @@ fun Application.module() {
     }
 
     routing {
+        testEditorRoutes()
         get("/") {
             call.respondText("Hello, Ktor!")
+        }
+
+        get("/releases/{platform}") {
+            val prefix = when (call.parameters["platform"]) {
+                "android" -> "ANDROID_RELEASE"
+                "windows" -> "WINDOWS_RELEASE"
+                else -> return@get call.respond(HttpStatusCode.NotFound)
+            }
+            val versionCode = readSetting("${prefix}_CODE").toIntOrNull()?.takeIf { it > 0 }
+            val versionName = readSetting("${prefix}_NAME").trim()
+            val downloadUrl = httpsUrl(readSetting("${prefix}_URL"))
+            if (versionCode == null || versionName.isEmpty() || downloadUrl == null) {
+                return@get call.respond(HttpStatusCode.NoContent)
+            }
+            call.respond(ReleaseInfo(versionCode, versionName, downloadUrl))
+        }
+
+        get("/tests") {
+            call.requireUser() ?: return@get
+            val catalog = transaction {
+                val titles = TestDrafts.select(TestDrafts.testNumber, TestDrafts.title)
+                    .where { TestDrafts.testNumber.isNotNull() }
+                    .associate { it[TestDrafts.testNumber] to it[TestDrafts.title] }
+                Questions.select(Questions.testNumber)
+                    .withDistinct()
+                    .orderBy(Questions.testNumber)
+                    .map {
+                        val number = it[Questions.testNumber]
+                        CatalogTest(number, titles[number])
+                    }
+            }
+            call.respond(catalog)
         }
 
         // Текущее состояние лицензии: клиент вызывает после открытия теста, чтобы обновить счётчик демо
@@ -982,12 +1042,17 @@ fun Application.module() {
             call.requireUser() ?: return@get
             val instructions = readSetting("PAYMENT_INSTRUCTIONS").replace("\\n", "\n")
             val away = AwayMode.state()
+            val termsUrl = httpsUrl(readSetting("PAYMENT_TERMS_URL"))
+            val privacyUrl = httpsUrl(readSetting("PAYMENT_PRIVACY_URL"))
             call.respond(
                 PlansResponse(
                     plans = LicenseService.PLANS,
                     paymentInstructions = instructions,
                     awayMode = away.enabled,
-                    awayUntil = away.until
+                    awayUntil = away.until,
+                    checkoutEnabled = checkoutEnabled(paymentDetails(), termsUrl, privacyUrl),
+                    termsUrl = termsUrl,
+                    privacyUrl = privacyUrl
                 )
             )
         }
@@ -1017,6 +1082,11 @@ fun Application.module() {
         post("/payment-order") {
             val user = call.requireUser() ?: return@post
             val request = call.receive<PaymentClaimRequest>()
+            val details = paymentDetails()
+            if (!checkoutEnabled(details, httpsUrl(readSetting("PAYMENT_TERMS_URL")), httpsUrl(readSetting("PAYMENT_PRIVACY_URL")))) {
+                call.respond(PaymentOrderResponse(success = false, code = "PAYMENT_DISABLED"))
+                return@post
+            }
 
             val plan = LicenseService.PLANS.firstOrNull { it.days == request.days }
             if (plan == null) {
@@ -1035,27 +1105,30 @@ fun Application.module() {
                 return@post
             }
 
-            val order = PaymentOrders.create(user.id, plan.days, plan.priceEur)
-            if (order == null) {
+            val result = PaymentOrders.create(user.id, plan.days, plan.priceEur)
+            if (result == null) {
                 call.respond(PaymentOrderResponse(success = false, code = "ORDER_FAILED"))
                 return@post
             }
 
-            try {
-                TelegramService.notifyPaymentOrder(
-                    orderId = order.orderId,
-                    userId = user.id,
-                    username = user.username,
-                    email = user.email,
-                    days = order.days,
-                    amountEur = order.amountEur,
-                    code = order.code
-                )
-            } catch (e: Exception) {
-                println("Telegram order notify failed: ${e.message}")
+            val order = result.order
+            if (result.created) {
+                try {
+                    TelegramService.notifyPaymentOrder(
+                        orderId = order.orderId,
+                        userId = user.id,
+                        username = user.username,
+                        email = user.email,
+                        days = order.days,
+                        amountEur = order.amountEur,
+                        code = order.code
+                    )
+                } catch (_: Exception) {
+                    log.warn("Failed to notify Telegram for payment order {}", order.orderId)
+                }
             }
 
-            call.respond(PaymentOrderResponse(success = true, order = order, details = paymentDetails()))
+            call.respond(PaymentOrderResponse(success = true, order = order, details = details))
         }
 
         // Статус заказа: приложение опрашивает его, пока ждёт подтверждения оплаты

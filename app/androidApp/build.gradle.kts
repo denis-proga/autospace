@@ -27,8 +27,11 @@ android {
         applicationId = "com.autospace.app"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = providers.gradleProperty("autospaceVersionCode").get().toInt()
+        versionName = providers.gradleProperty("autospaceVersion").get()
+    }
+    buildFeatures {
+        buildConfig = true
     }
     packaging {
         resources {

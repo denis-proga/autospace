@@ -48,6 +48,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -92,7 +94,7 @@ fun PaywallScreen(
 
     var isLoading by remember { mutableStateOf(true) }
     var errorText by remember { mutableStateOf<String?>(null) }
-    var plans by remember { mutableStateOf<List<PlanItemDto>>(emptyList()) }
+    var offer by remember { mutableStateOf<PlansResponseDto?>(null) }
     var awayMode by remember { mutableStateOf(false) }
     var awayUntil by remember { mutableStateOf("") }
     var selectedDays by remember { mutableStateOf<Int?>(null) }
@@ -108,7 +110,7 @@ fun PaywallScreen(
         errorText = null
         try {
             val response = ApiClient.getPlans()
-            plans = response.plans
+            offer = response
             awayMode = response.awayMode
             awayUntil = response.awayUntil
             if (selectedDays == null) selectedDays = response.plans.maxByOrNull { it.days }?.days
@@ -170,17 +172,8 @@ fun PaywallScreen(
             ) {
                 val activeOrder = order
                 PayBackPill(
-                    text = if (activeOrder != null && paidUntil == null) ps.cancelOrder else strings.supportBack,
-                    onClick = {
-                        if (activeOrder != null && paidUntil == null) {
-                            scope.launch {
-                                runCatching { ApiClient.cancelPaymentOrder(activeOrder.orderId) }
-                                order = null
-                            }
-                        } else {
-                            onAccessGranted()
-                        }
-                    }
+                    text = strings.supportBack,
+                    onClick = onAccessGranted
                 )
                 Spacer(Modifier.height(if (wide) 20.dp else 14.dp))
 
@@ -214,19 +207,34 @@ fun PaywallScreen(
                         PayYellowButton(text = strings.testRetry, onClick = { scope.launch { loadPlans() } })
                     }
 
-                    activeOrder != null -> OrderBlock(
-                        order = activeOrder,
-                        details = details,
-                        paidUntil = paidUntil,
-                        ps = ps,
-                        wide = wide,
-                        onGoToTests = onAccessGranted
-                    )
+                    activeOrder != null -> {
+                        OrderBlock(
+                            order = activeOrder,
+                            details = details,
+                            paidUntil = paidUntil,
+                            ps = ps,
+                            wide = wide,
+                            onGoToTests = onAccessGranted
+                        )
+                        if (activeOrder.status == "PENDING" && paidUntil == null) {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    try {
+                                        val response = ApiClient.cancelPaymentOrder(activeOrder.orderId)
+                                        if (response.success) order = null
+                                    } catch (e: Exception) {
+                                        if (e is SessionExpiredException) onSessionExpired()
+                                        else errorText = friendlyServerErrorMessage(e, strings)
+                                    }
+                                }
+                            }) { Text(ps.cancelOrder) }
+                        }
+                    }
 
                     awayMode -> AwayBlock(ps = ps, awayUntil = awayUntil, onGoToTests = onAccessGranted)
 
                     else -> PlansBlock(
-                        plans = plans,
+                        offer = offer ?: return@Column,
                         selectedDays = selectedDays,
                         agreed = agreed,
                         isCreating = isCreating,
@@ -246,6 +254,8 @@ fun PaywallScreen(
                                     } else if (response.code == "AWAY") {
                                         awayMode = true
                                         awayUntil = response.awayUntil
+                                    } else if (response.code == "PAYMENT_DISABLED") {
+                                        offer = offer?.copy(checkoutEnabled = false)
                                     } else {
                                         errorText = strings.errorGeneric
                                     }
@@ -269,7 +279,7 @@ fun PaywallScreen(
 
 @Composable
 private fun PlansBlock(
-    plans: List<PlanItemDto>,
+    offer: PlansResponseDto,
     selectedDays: Int?,
     agreed: Boolean,
     isCreating: Boolean,
@@ -279,6 +289,7 @@ private fun PlansBlock(
     onToggleAgree: () -> Unit,
     onPay: () -> Unit
 ) {
+    val plans = offer.plans
     val bestDays = plans.maxByOrNull { it.days }?.days
 
     if (wide) {
@@ -341,6 +352,20 @@ private fun PlansBlock(
 
     Spacer(Modifier.height(16.dp))
 
+    if (!offer.checkoutEnabled) {
+        Text(ps.checkoutUnavailable, color = Dash.Text2)
+        return
+    }
+
+    val uriHandler = LocalUriHandler.current
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        offer.termsUrl?.let { url ->
+            TextButton(onClick = { uriHandler.openUri(url) }) { Text(ps.terms) }
+        }
+        offer.privacyUrl?.let { url ->
+            TextButton(onClick = { uriHandler.openUri(url) }) { Text(ps.privacy) }
+        }
+    }
     AgreeRow(agreed = agreed, ps = ps, onToggle = onToggleAgree)
     Spacer(Modifier.height(12.dp))
     PayYellowButton(
@@ -451,7 +476,6 @@ private fun AgreeRow(agreed: Boolean, ps: PaymentStrings, onToggle: () -> Unit) 
         ) {
             if (agreed) PayTickGlyph(color = Color(0xFF1A1440), glyphSize = 14.dp)
         }
-        // страницы условий ещё не сделаны, поэтому пока это обычный текст, а не ссылки
         Text(
             text = "${ps.agree} ${ps.terms} · ${ps.privacy}",
             fontFamily = interFontFamily(),
@@ -500,13 +524,22 @@ private fun OrderBlock(
             )
         }
         Spacer(Modifier.height(12.dp))
-        RequisitesPanel(details = details, ps = ps, wide = wide)
+        if (order.status == "PENDING" && paidUntil == null) {
+            RequisitesPanel(details = details, ps = ps, wide = wide)
+        }
     }
 
     val right: @Composable ColumnScope.() -> Unit = {
-        CodePanel(code = order.code, ps = ps, wide = wide)
-        Spacer(Modifier.height(12.dp))
-        if (paidUntil == null) WaitingPanel(ps = ps) else PaidPanel(ps = ps, until = paidUntil, onGoToTests = onGoToTests)
+        when {
+            paidUntil != null -> PaidPanel(ps = ps, until = paidUntil, onGoToTests = onGoToTests)
+            order.status == "EXPIRED" -> Text(ps.orderExpired, color = Dash.Text2)
+            order.status != "PENDING" -> Text(ps.orderCancelled, color = Dash.Text2)
+            else -> {
+                CodePanel(code = order.code, ps = ps, wide = wide)
+                Spacer(Modifier.height(12.dp))
+                WaitingPanel(ps = ps)
+            }
+        }
     }
 
     if (wide) {
@@ -536,15 +569,10 @@ private fun RequisitesPanel(details: PaymentDetailsDto?, ps: PaymentStrings, wid
         Spacer(Modifier.height(12.dp))
 
         val phone = details?.bizumPhone.orEmpty()
-        val card = details?.cardNumber.orEmpty()
         val holder = details?.holderName.orEmpty()
 
         if (phone.isNotBlank()) {
             RequisiteRow(label = ps.bizum, value = phone, ps = ps)
-        }
-        if (card.isNotBlank()) {
-            if (phone.isNotBlank()) Spacer(Modifier.height(10.dp))
-            RequisiteRow(label = ps.card, value = card, ps = ps)
         }
         if (holder.isNotBlank()) {
             Text(

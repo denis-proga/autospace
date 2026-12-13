@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.Text
@@ -29,6 +31,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 
 private fun languageFromCode(code: String?): Language? {
     return Language.entries.find { it.code == code }
@@ -41,7 +44,7 @@ private fun screenForStatus(status: String?): Screen {
 
 @Composable
 @Preview
-fun App() {
+fun App(nativeRelease: NativeRelease? = null) {
     var appTheme by remember { mutableStateOf(AppTheme.Dark) }
 
     MaterialTheme(
@@ -52,6 +55,7 @@ fun App() {
         val currentScreen = stack.last()
 
         var selectedLanguage by remember { mutableStateOf(languageFromCode(loadLanguageCode()) ?: Language.RUSSIAN) }
+        if (nativeRelease != null) ReleaseNotice(nativeRelease, selectedLanguage)
         var loggedInUsername by remember { mutableStateOf<String?>(null) }
         var sessionToken by remember { mutableStateOf<String?>(null) }
         var isCheckingSession by remember { mutableStateOf(true) }
@@ -73,6 +77,9 @@ fun App() {
         var resendExhausted by remember { mutableStateOf(false) }
         var resendCount by remember { mutableStateOf(0) }
         var menuRefreshTrigger by remember { mutableStateOf(0) }
+        var tests by remember { mutableStateOf<List<TestInfo>>(emptyList()) }
+        var catalogError by remember { mutableStateOf(false) }
+        var catalogRetry by remember { mutableStateOf(0) }
 
         val scope = rememberCoroutineScope()
 
@@ -145,12 +152,28 @@ fun App() {
             supportErrorMessage = null
             isLoadingStats = false
             statsResults = emptyList()
+            tests = emptyList()
+            catalogError = false
             resendCooldownSeconds = 0
             isResendingCode = false
             resendExhausted = false
             resendCount = 0
             isAuthenticating = false
             menuRefreshTrigger = 0
+        }
+
+        LaunchedEffect(currentScreen, loggedInUsername, catalogRetry) {
+            if (currentScreen != Screen.MainMenu || loggedInUsername == null) return@LaunchedEffect
+            try {
+                tests = ApiClient.getTests()
+                catalogError = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SessionExpiredException) {
+                resetToStart()
+            } catch (_: Exception) {
+                catalogError = true
+            }
         }
 
         val showBackButton = stack.size > 1 && currentScreen != Screen.Pending
@@ -513,6 +536,7 @@ fun App() {
                                         MainMenuScreen(
                                             username = loggedInUsername ?: "",
                                             refreshKey = menuRefreshTrigger,
+                                            tests = tests,
                                             onOpenPaywall = { navigateTo(Screen.Paywall("MENU")) },
                                             language = selectedLanguage,
                                             onLanguageChange = { newLanguage ->
@@ -548,6 +572,19 @@ fun App() {
                                                 }
                                             }
                                         )
+                                        if (catalogError) {
+                                            val strings = LocalStrings.current
+                                            AlertDialog(
+                                                onDismissRequest = { catalogError = false },
+                                                text = { Text(strings.errorGeneric) },
+                                                confirmButton = {
+                                                    TextButton(onClick = {
+                                                        catalogError = false
+                                                        catalogRetry++
+                                                    }) { Text(strings.testRetry) }
+                                                }
+                                            )
+                                        }
                                     }
 
                                     is Screen.Paywall -> {
@@ -578,6 +615,7 @@ fun App() {
                                         StatsScreen(
                                             isLoading = isLoadingStats,
                                             results = statsResults,
+                                            testCount = tests.size,
                                             onBack = { navigateBack() }
                                         )
                                     }

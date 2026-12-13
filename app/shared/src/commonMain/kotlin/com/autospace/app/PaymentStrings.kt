@@ -45,6 +45,7 @@ internal class PaymentStrings(
     val orderCancelled: String,
     val orderExpired: String,
     val newOrder: String,
+    val checkoutUnavailable: String,
 )
 
 private val PayRu = PaymentStrings(
@@ -54,13 +55,13 @@ private val PayRu = PaymentStrings(
     perDay = { p -> "$p за день" },
     best = "Выгодно",
     includesTitle = "Что входит",
-    includeTests = "Все 50 тестов",
+    includeTests = "Все доступные тесты",
     includeExam = "Режим экзамена с таймером",
     includeStats = "Статистика и прогресс",
     agree = "Я согласен с",
     terms = "условиями",
     privacy = "политикой конфиденциальности",
-    goToPay = "Перейти к оплате",
+    goToPay = "Создать заказ",
     awayTitle = "Оплата временно недоступна",
     awayText = { d -> "Принять оплату сейчас некому, вернёмся $d. Пока доступ ко всем тестам открыт бесплатно." },
     awayNoDate = "Принять оплату сейчас некому, скоро вернёмся. Пока доступ ко всем тестам открыт бесплатно.",
@@ -78,7 +79,7 @@ private val PayRu = PaymentStrings(
     copied = "Скопировано",
     codeTitle = "Код платежа",
     codeHint = "Впишите этот код в сообщение к платежу (concepto). По нему мы найдём ваш платёж.",
-    howToPay = "Отправьте перевод в приложении своего банка и укажите код в сообщении.",
+    howToPay = "Переведите указанную сумму через Bizum и добавьте код заказа в назначение. После проверки доступ откроется автоматически.",
     waitingTitle = "Ждём подтверждения оплаты",
     waitingText = "Обычно занимает несколько минут. Можно закрыть приложение, доступ откроется автоматически.",
     paidNoAccess = "Я заплатил, но доступа нет",
@@ -88,6 +89,7 @@ private val PayRu = PaymentStrings(
     orderCancelled = "Заказ отменён",
     orderExpired = "Срок заказа истёк",
     newOrder = "Создать новый заказ",
+    checkoutUnavailable = "Продажа доступа пока недоступна.",
 )
 
 private val PayEn = PaymentStrings(
@@ -97,13 +99,13 @@ private val PayEn = PaymentStrings(
     perDay = { p -> "$p per day" },
     best = "Best value",
     includesTitle = "What you get",
-    includeTests = "All 50 tests",
+    includeTests = "All available tests",
     includeExam = "Exam mode with timer",
     includeStats = "Statistics and progress",
     agree = "I agree with the",
     terms = "terms",
     privacy = "privacy policy",
-    goToPay = "Go to payment",
+    goToPay = "Create order",
     awayTitle = "Payments are paused",
     awayText = { d -> "Nobody can confirm a payment right now, we are back on $d. Meanwhile all tests are open for free." },
     awayNoDate = "Nobody can confirm a payment right now, we will be back soon. Meanwhile all tests are open for free.",
@@ -121,7 +123,7 @@ private val PayEn = PaymentStrings(
     copied = "Copied",
     codeTitle = "Payment code",
     codeHint = "Put this code in the payment message (concepto). That is how we find your payment.",
-    howToPay = "Send the transfer in your bank app and put the code in the message.",
+    howToPay = "Send the displayed amount via Bizum and include the order code as the reference. Access opens after verification.",
     waitingTitle = "Waiting for payment confirmation",
     waitingText = "Usually takes a few minutes. You can close the app, access opens automatically.",
     paidNoAccess = "I paid but have no access",
@@ -131,6 +133,7 @@ private val PayEn = PaymentStrings(
     orderCancelled = "Order cancelled",
     orderExpired = "The order has expired",
     newOrder = "Create a new order",
+    checkoutUnavailable = "Purchases are currently unavailable.",
 )
 
 private val PayEs = PaymentStrings(
@@ -140,13 +143,13 @@ private val PayEs = PaymentStrings(
     perDay = { p -> "$p al día" },
     best = "Mejor precio",
     includesTitle = "Qué incluye",
-    includeTests = "Los 50 tests",
+    includeTests = "Todos los tests disponibles",
     includeExam = "Modo examen con temporizador",
     includeStats = "Estadísticas y progreso",
     agree = "Acepto las",
     terms = "condiciones",
     privacy = "política de privacidad",
-    goToPay = "Ir al pago",
+    goToPay = "Crear pedido",
     awayTitle = "Pagos pausados ahora mismo",
     awayText = { d -> "Ahora no hay quien confirme el pago, volvemos el $d. Mientras tanto todos los tests están abiertos gratis." },
     awayNoDate = "Ahora no hay quien confirme el pago, volvemos pronto. Mientras tanto todos los tests están abiertos gratis.",
@@ -164,7 +167,7 @@ private val PayEs = PaymentStrings(
     copied = "Copiado",
     codeTitle = "Código de pago",
     codeHint = "Escribe este código en el concepto del pago. Así encontraremos tu pago.",
-    howToPay = "Haz la transferencia desde tu banco e incluye el código en el concepto.",
+    howToPay = "Envía el importe indicado por Bizum e incluye el código del pedido en el concepto. El acceso se activa tras verificar el pago.",
     waitingTitle = "Esperando la confirmación del pago",
     waitingText = "Suele tardar unos minutos. Puedes cerrar la aplicación, el acceso se abrirá solo.",
     paidNoAccess = "He pagado pero no tengo acceso",
@@ -174,6 +177,7 @@ private val PayEs = PaymentStrings(
     orderCancelled = "Pedido cancelado",
     orderExpired = "El pedido ha caducado",
     newOrder = "Crear un pedido nuevo",
+    checkoutUnavailable = "La compra de acceso no está disponible por ahora.",
 )
 
 private val PayDe = PaymentStrings(
@@ -183,13 +187,13 @@ private val PayDe = PaymentStrings(
     perDay = { p -> "$p pro Tag" },
     best = "Günstigster",
     includesTitle = "Enthalten",
-    includeTests = "Alle 50 Tests",
+    includeTests = "Alle verfügbaren Tests",
     includeExam = "Prüfungsmodus mit Timer",
     includeStats = "Statistik und Fortschritt",
     agree = "Ich akzeptiere die",
     terms = "Bedingungen",
     privacy = "Datenschutzerklärung",
-    goToPay = "Zur Zahlung",
+    goToPay = "Bestellung erstellen",
     awayTitle = "Zahlungen pausiert",
     awayText = { d -> "Zahlungen kann gerade niemand bestätigen, wir sind am $d zurück. Solange sind alle Tests kostenlos offen." },
     awayNoDate = "Zahlungen kann gerade niemand bestätigen, wir sind bald zurück. Solange sind alle Tests kostenlos offen.",
@@ -207,7 +211,7 @@ private val PayDe = PaymentStrings(
     copied = "Kopiert",
     codeTitle = "Zahlungscode",
     codeHint = "Schreibe diesen Code in den Verwendungszweck. So finden wir deine Zahlung.",
-    howToPay = "Überweise in deiner Bank-App und gib den Code im Verwendungszweck an.",
+    howToPay = "Überweise den angegebenen Betrag per Bizum und gib den Bestellcode als Verwendungszweck an. Nach der Prüfung wird der Zugang freigeschaltet.",
     waitingTitle = "Warten auf die Zahlungsbestätigung",
     waitingText = "Dauert meist ein paar Minuten. Du kannst die App schließen, der Zugang öffnet sich automatisch.",
     paidNoAccess = "Ich habe bezahlt, habe aber keinen Zugang",
@@ -217,6 +221,7 @@ private val PayDe = PaymentStrings(
     orderCancelled = "Bestellung abgebrochen",
     orderExpired = "Die Bestellung ist abgelaufen",
     newOrder = "Neue Bestellung anlegen",
+    checkoutUnavailable = "Der Kauf ist derzeit nicht verfügbar.",
 )
 
 private val PayUk = PaymentStrings(
@@ -226,13 +231,13 @@ private val PayUk = PaymentStrings(
     perDay = { p -> "$p за день" },
     best = "Вигідно",
     includesTitle = "Що входить",
-    includeTests = "Усі 50 тестів",
+    includeTests = "Усі доступні тести",
     includeExam = "Режим іспиту з таймером",
     includeStats = "Статистика і прогрес",
     agree = "Я погоджуюсь з",
     terms = "умовами",
     privacy = "політикою конфіденційності",
-    goToPay = "Перейти до оплати",
+    goToPay = "Створити замовлення",
     awayTitle = "Оплата тимчасово недоступна",
     awayText = { d -> "Прийняти оплату зараз нікому, повернемося $d. Поки доступ до всіх тестів відкрито безкоштовно." },
     awayNoDate = "Прийняти оплату зараз нікому, скоро повернемося. Поки доступ до всіх тестів відкрито безкоштовно.",
@@ -250,7 +255,7 @@ private val PayUk = PaymentStrings(
     copied = "Скопійовано",
     codeTitle = "Код платежу",
     codeHint = "Впишіть цей код у повідомлення до платежу (concepto). За ним ми знайдемо ваш платіж.",
-    howToPay = "Надішліть переказ у застосунку свого банку та вкажіть код у повідомленні.",
+    howToPay = "Переказуйте вказану суму через Bizum і зазначте код замовлення в призначенні. Після перевірки доступ відкриється автоматично.",
     waitingTitle = "Чекаємо на підтвердження оплати",
     waitingText = "Зазвичай займає кілька хвилин. Можна закрити застосунок, доступ відкриється автоматично.",
     paidNoAccess = "Я заплатив, але доступу немає",
@@ -260,6 +265,7 @@ private val PayUk = PaymentStrings(
     orderCancelled = "Замовлення скасовано",
     orderExpired = "Строк замовлення минув",
     newOrder = "Створити нове замовлення",
+    checkoutUnavailable = "Придбання доступу наразі недоступне.",
 )
 
 /** Язык определяется по самим строкам интерфейса, поэтому не зависит от формата кода языка. */

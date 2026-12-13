@@ -8,7 +8,6 @@ import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
-import kotlin.random.Random
 
 /**
  * Заказы на оплату. Заказ создаётся ДО оплаты: у него есть код платежа, который человек пишет
@@ -24,14 +23,6 @@ import kotlin.random.Random
 object PaymentOrders {
     const val TTL_MS = 30 * 60 * 1000L
     private const val MAX_ACTIVE = 1
-
-    /** Буквы и цифры без похожих друг на друга: ноль и O, единица и I. */
-    private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-
-    private fun generateCode(): String {
-        val body = (1..4).map { CODE_ALPHABET[Random.nextInt(CODE_ALPHABET.length)] }.joinToString("")
-        return "AS-$body"
-    }
 
     /** Переводит просроченные заказы в EXPIRED. Вызывается перед каждым чтением. */
     private fun expireOld() {
@@ -75,46 +66,40 @@ object PaymentOrders {
      * Создаёт заказ. Если у пользователя уже есть неоплаченный заказ, возвращает его же:
      * так человек не плодит заказы, нажимая кнопку несколько раз.
      */
-    fun create(userId: Int, days: Int, amountEur: Int): PaymentOrderDto? = transaction {
+    fun create(userId: Int, days: Int, amountEur: Int): CreatedPaymentOrder? = transaction {
         expireOld()
+        Users.selectAll().where { Users.id eq userId }.forUpdate().singleOrNull() ?: return@transaction null
 
         val existing = PaymentClaims.selectAll()
             .where { (PaymentClaims.userId eq userId) and (PaymentClaims.status eq "PENDING") }
             .orderBy(PaymentClaims.createdAt, SortOrder.DESC)
             .limit(MAX_ACTIVE)
             .singleOrNull()
-        if (existing != null) return@transaction rowToDto(existing)
+        if (existing != null) return@transaction CreatedPaymentOrder(rowToDto(existing), created = false)
 
         val now = System.currentTimeMillis()
-        // код должен быть уникальным среди живых заказов: по нему админ находит платёж
-        var code = generateCode()
-        var attempts = 0
-        while (attempts < 10 && PaymentClaims.selectAll().where {
-                (PaymentClaims.paymentCode eq code) and (PaymentClaims.status eq "PENDING")
-            }.any()
-        ) {
-            code = generateCode()
-            attempts++
-        }
-
         val id = PaymentClaims.insert {
             it[PaymentClaims.userId] = userId
             it[PaymentClaims.days] = days
             it[PaymentClaims.amountEur] = amountEur
             it[PaymentClaims.status] = "PENDING"
             it[PaymentClaims.createdAt] = now
-            it[PaymentClaims.paymentCode] = code
             it[PaymentClaims.expiresAt] = now + TTL_MS
         } get PaymentClaims.id
 
-        PaymentOrderDto(
-            orderId = id,
-            days = days,
-            amountEur = amountEur,
-            code = code,
-            status = "PENDING",
-            createdAt = now,
-            expiresAt = now + TTL_MS
+        val code = "AS-ORDER-${id.toString(36).uppercase()}"
+        PaymentClaims.update({ PaymentClaims.id eq id }) { it[paymentCode] = code }
+        CreatedPaymentOrder(
+            order = PaymentOrderDto(
+                orderId = id,
+                days = days,
+                amountEur = amountEur,
+                code = code,
+                status = "PENDING",
+                createdAt = now,
+                expiresAt = now + TTL_MS
+            ),
+            created = true
         )
     }
 
@@ -131,35 +116,28 @@ object PaymentOrders {
      * Подтверждение оплаты. Дни выдаются ровно один раз: повторное подтверждение ничего не удваивает.
      * Истёкший заказ подтвердить можно (деньги уже пришли, человек просто не успел в 30 минут).
      */
-    fun markPaid(orderId: Int): PaymentConfirmResult {
-        val order = transaction {
-            PaymentClaims.selectAll().where { PaymentClaims.id eq orderId }.singleOrNull()?.let {
-                PaymentOrderRow(
-                    userId = it[PaymentClaims.userId],
-                    days = it[PaymentClaims.days],
-                    amountEur = it[PaymentClaims.amountEur],
-                    status = it[PaymentClaims.status],
-                    code = it[PaymentClaims.paymentCode] ?: ""
-                )
-            }
-        } ?: return PaymentConfirmResult(false, "Заказ #$orderId не найден")
-
-        if (order.status == "PAID") return PaymentConfirmResult(false, "Заказ #$orderId уже оплачен")
-
-        val granted = UserRepository.grantDays(order.userId, order.days)
-        if (!granted.startsWith("✅")) return PaymentConfirmResult(false, granted)
-
-        transaction {
-            PaymentClaims.update({ PaymentClaims.id eq orderId }) {
-                it[PaymentClaims.status] = "PAID"
-                it[PaymentClaims.paidAt] = System.currentTimeMillis()
-            }
+    fun markPaid(orderId: Int): PaymentConfirmResult = transaction {
+        val row = PaymentClaims.selectAll().where { PaymentClaims.id eq orderId }.forUpdate().singleOrNull()
+            ?: return@transaction PaymentConfirmResult(false, "Заказ #$orderId не найден")
+        val status = row[PaymentClaims.status]
+        if (status != "PENDING" && status != "EXPIRED") {
+            return@transaction PaymentConfirmResult(false, "Заказ #$orderId: $status. Подтверждение недоступно.")
         }
-        return PaymentConfirmResult(true, granted, userId = order.userId, days = order.days, amountEur = order.amountEur)
+
+        val userId = row[PaymentClaims.userId]
+        val days = row[PaymentClaims.days]
+        val granted = UserRepository.grantDays(userId, days)
+        if (!granted.startsWith("✅")) return@transaction PaymentConfirmResult(false, granted)
+
+        PaymentClaims.update({ PaymentClaims.id eq orderId }) {
+            it[PaymentClaims.status] = "PAID"
+            it[PaymentClaims.paidAt] = System.currentTimeMillis()
+        }
+        PaymentConfirmResult(true, granted, userId = userId, days = days, amountEur = row[PaymentClaims.amountEur])
     }
 
     fun decline(orderId: Int): String = transaction {
-        val row = PaymentClaims.selectAll().where { PaymentClaims.id eq orderId }.singleOrNull()
+        val row = PaymentClaims.selectAll().where { PaymentClaims.id eq orderId }.forUpdate().singleOrNull()
             ?: return@transaction "Заказ #$orderId не найден"
         if (row[PaymentClaims.status] == "PAID") return@transaction "Заказ #$orderId уже оплачен, отклонить нельзя"
 
@@ -206,13 +184,7 @@ object PaymentOrders {
     }
 }
 
-private data class PaymentOrderRow(
-    val userId: Int,
-    val days: Int,
-    val amountEur: Int,
-    val status: String,
-    val code: String
-)
+data class CreatedPaymentOrder(val order: PaymentOrderDto, val created: Boolean)
 
 data class PaymentConfirmResult(
     val success: Boolean,

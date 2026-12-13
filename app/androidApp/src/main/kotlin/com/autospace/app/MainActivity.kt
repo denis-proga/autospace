@@ -15,7 +15,7 @@ class MainActivity : ComponentActivity() {
         initTokenStorage(applicationContext)
 
         setContent {
-            App()
+            App(nativeRelease = NativeRelease("android", BuildConfig.VERSION_CODE))
         }
     }
 }

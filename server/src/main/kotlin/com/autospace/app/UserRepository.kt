@@ -55,7 +55,7 @@ object UserRepository {
 
     fun grantDays(userId: Int, days: Int): String {
         return transaction<String> {
-            val row = Users.selectAll().where { Users.id eq userId }.singleOrNull()
+            val row = Users.selectAll().where { Users.id eq userId }.forUpdate().singleOrNull()
                 ?: return@transaction "Пользователь #$userId не найден"
 
             val status = row[Users.licenseStatus]

@@ -168,12 +168,18 @@ data class PlanDto(
 )
 
 @Serializable
+data class ReleaseInfo(val versionCode: Int, val versionName: String, val downloadUrl: String)
+
+@Serializable
 data class PlansResponse(
     val plans: List<PlanDto>,
     val paymentInstructions: String,
     // режим отъезда: оплату принять некому, у прежних пользователей доступ открыт как подарок
     val awayMode: Boolean = false,
-    val awayUntil: String = ""
+    val awayUntil: String = "",
+    val checkoutEnabled: Boolean = false,
+    val termsUrl: String? = null,
+    val privacyUrl: String? = null
 )
 
 @Serializable

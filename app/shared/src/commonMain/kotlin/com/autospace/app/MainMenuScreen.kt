@@ -82,6 +82,7 @@ internal object MenuModeMemory {
 fun MainMenuScreen(
     username: String,
     refreshKey: Int,
+    tests: List<TestInfo>,
     onTestSelected: (TestInfo, TestMode) -> Unit,
     onOpenStats: () -> Unit,
     onOpenPaywall: () -> Unit,
@@ -106,7 +107,7 @@ fun MainMenuScreen(
                 )
             ) {
                 MainMenuContent(
-                    username, refreshKey, onTestSelected, onOpenStats, onOpenPaywall,
+                    username, refreshKey, tests, onTestSelected, onOpenStats, onOpenPaywall,
                     language, onLanguageChange, onLogout, onOpenSupport, onOpenProfile
                 )
             }
@@ -118,6 +119,7 @@ fun MainMenuScreen(
 private fun MainMenuContent(
     username: String,
     refreshKey: Int,
+    tests: List<TestInfo>,
     onTestSelected: (TestInfo, TestMode) -> Unit,
     onOpenStats: () -> Unit,
     onOpenPaywall: () -> Unit,
@@ -132,7 +134,6 @@ private fun MainMenuContent(
 
     // режим хранится вне экрана, поэтому возврат с теста не сбрасывает выбранный Экзамен
     val selectedMode = MenuModeMemory.mode
-    val tests = remember { generateTestList() }
     val scope = rememberCoroutineScope()
 
     var results by remember { mutableStateOf<List<TestResultItemDto>>(emptyList()) }
@@ -1082,7 +1083,7 @@ private fun TestsPanel(
         ) { test, modifier ->
             TestTile(
                 number = test.number,
-                label = "${strings.commonTestWord} ${test.number}",
+                label = test.title ?: "${strings.commonTestWord} ${test.number}",
                 state = stateFor(test),
                 onClick = { onTileClick(test) },
                 modifier = modifier
